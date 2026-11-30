@@ -9,7 +9,7 @@
 #include "connection.h"
 #include "mainwindow.h"
 
-// Точка входа: стиль, иконка, адрес из BOGDAN_IP/GAME_SERVER_HOST и запуск окна.
+// Точка входа: стиль, иконка, адрес из BOGDAN_IP и запуск окна.
 int main(int argc, char* argv[])
 {
     QApplication app(argc, argv);
@@ -20,22 +20,26 @@ int main(int argc, char* argv[])
         app.setStyleSheet(QString::fromUtf8(style.readAll()));
     }
     app.setWindowIcon(QIcon(QStringLiteral(":/assets/state_idle.png")));
-    QString host = qEnvironmentVariable("BOGDAN_IP").trimmed();
-    if (host.isEmpty()) {
-        host = qEnvironmentVariable("GAME_SERVER_HOST").trimmed();
-    }
-    if (host.isEmpty()) {
-        host = QStringLiteral("127.0.0.1");
-    }
+
+    // Адрес сервера — только из переменной окружения BOGDAN_IP (поля ввода нет).
+    const QString host = qEnvironmentVariable("BOGDAN_IP").trimmed();
     QString warning;
+    if (host.isEmpty()) {
+        warning = QStringLiteral("BOGDAN_IP не задан. Невозможно подключиться — "
+                                 "задайте IP сервера в переменной окружения BOGDAN_IP.");
+        qWarning().noquote() << warning;
+    }
+
+    // Порт — из GAME_SERVER_PORT (по умолчанию 9999), поля ввода порта нет.
     const QString rawPort = qEnvironmentVariable("GAME_SERVER_PORT", QStringLiteral("9999"));
     bool ok = false;
     int port = rawPort.toInt(&ok);
     if (!ok || port < 1 || port > 65535) {
-        warning = QStringLiteral("Некорректный GAME_SERVER_PORT='%1', используется порт 9999").arg(rawPort);
-        qWarning().noquote() << warning;
+        qWarning().noquote()
+            << QStringLiteral("Некорректный GAME_SERVER_PORT='%1', используется порт 9999").arg(rawPort);
         port = 9999;
     }
+
     Connection connection;
     MainWindow window(&connection, host, port, warning);
     window.show();

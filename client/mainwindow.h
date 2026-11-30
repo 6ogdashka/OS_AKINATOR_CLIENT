@@ -17,7 +17,6 @@ class QLineEdit;
 class QListWidget;
 class QPlainTextEdit;
 class QPushButton;
-class QSpinBox;
 class QStackedWidget;
 
 class MainWindow : public QMainWindow
@@ -25,7 +24,7 @@ class MainWindow : public QMainWindow
     Q_OBJECT
 public:
     // Создаёт окно: строит интерфейс, подписывается на сигналы Connection,
-    // предзаполняет адрес/порт и предупреждение из окружения.
+    // берёт адрес/порт из окружения и показывает предупреждение, если не заданы.
     explicit MainWindow(Connection* connection, const QString& host, int port,
                         const QString& envWarning, QWidget* parent = nullptr);
     ~MainWindow() override = default;
@@ -80,8 +79,8 @@ private:
     // --- Подключение ---
     Connection* connection_ = nullptr;            // сетевой слой (сигналы/команды)
     QStackedWidget* stack_ = nullptr;             // контейнер из трёх страниц
-    QLineEdit* hostField_ = nullptr;              // поле адреса сервера
-    QSpinBox* portField_ = nullptr;               // поле порта
+    QString host_;                                // адрес сервера из BOGDAN_IP
+    int port_ = 9999;                             // порт сервера (из GAME_SERVER_PORT)
     QPushButton* connectButton_ = nullptr;        // кнопка «Подключиться»
     QLabel* connectStatusLabel_ = nullptr;        // статус подключения
 

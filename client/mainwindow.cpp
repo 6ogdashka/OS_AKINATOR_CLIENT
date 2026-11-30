@@ -4,7 +4,6 @@
 
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QFormLayout>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -14,7 +13,6 @@
 #include <QPixmap>
 #include <QPlainTextEdit>
 #include <QPushButton>
-#include <QSpinBox>
 #include <QStackedWidget>
 #include <QStyle>
 #include <QVBoxLayout>
@@ -74,14 +72,15 @@ void setErrorStyle(QLabel* label, bool error)
 QString connectionErrorMessage(const QString& raw, const QString& endpoint)
 {
     if (raw.contains(QStringLiteral("refused"), Qt::CaseInsensitive)) {
-        return QStringLiteral("%1 — по адресу %2 никто не принимает подключения. "
-                              "Проверьте адрес, порт и что сервер запущен.")
-            .arg(raw, endpoint);
+        return QStringLiteral("Невозможно подключиться к %1 — сервер не принимает подключения. "
+                              "Проверьте, что сервер запущен, и что BOGDAN_IP верный.")
+            .arg(endpoint);
     }
     if (raw.contains(QStringLiteral("timed out"), Qt::CaseInsensitive)
         || raw.contains(QStringLiteral("unreachable"), Qt::CaseInsensitive)) {
-        return QStringLiteral("%1 — %2 не отвечает. Проверьте сеть и фаервол.")
-            .arg(raw, endpoint);
+        return QStringLiteral("Невозможно подключиться к %1 — нет ответа. "
+                              "Проверьте сеть, ZeroTier и BOGDAN_IP.")
+            .arg(endpoint);
     }
     return raw;
 }
@@ -118,17 +117,15 @@ MainWindow::MainWindow(Connection* connection, const QString& host, int port,
                        const QString& envWarning, QWidget* parent)
     : QMainWindow(parent)
     , connection_(connection)
+    , host_(host)
+    , port_(port)
 {
     buildUi();
-    hostField_->setText(host);
-    portField_->setValue(port);
     if (!envWarning.isEmpty()) {
         connectStatusLabel_->setText(envWarning);
     }
     connect(connection_, &Connection::connected, this, [this]() {
         connectButton_->setEnabled(false);
-        hostField_->setEnabled(false);
-        portField_->setEnabled(false);
         connectStatusLabel_->setText(QStringLiteral("Подключение установлено, ждём приветствия…"));
     });
     connect(connection_, &Connection::messageReceived, this, &MainWindow::onMessage);
@@ -209,23 +206,17 @@ QWidget* MainWindow::buildConnectPage()
     subtitle->setAlignment(Qt::AlignCenter);
     subtitle->setWordWrap(true);
     auto* image = makeImageLabel(page, QStringLiteral("idle"), kConnectImageSide);
-    hostField_ = new QLineEdit(page);
-    hostField_->setPlaceholderText(QStringLiteral("127.0.0.1"));
-    portField_ = new QSpinBox(page);
-    portField_->setRange(1, 65535);
-    portField_->setValue(9999);
-    portField_->setMaximumWidth(140);
+    const QString target = host_.isEmpty()
+        ? QStringLiteral("Адрес сервера не задан (переменная BOGDAN_IP)")
+        : QStringLiteral("Сервер: %1:%2").arg(host_).arg(port_);
+    auto* targetLabel = makeLabel(page, target, QStringLiteral("mutedLabel"));
+    targetLabel->setAlignment(Qt::AlignCenter);
     connectButton_ =
         makeButton(page, QStringLiteral("Подключиться"), QStringLiteral("primaryButton"));
     connectButton_->setCursor(Qt::PointingHandCursor);
     connectStatusLabel_ = makeLabel(page, {}, QStringLiteral("mutedLabel"));
     connectStatusLabel_->setWordWrap(true);
     connectStatusLabel_->setAlignment(Qt::AlignCenter);
-    auto* form = new QFormLayout;
-    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    form->setSpacing(10);
-    form->addRow(QStringLiteral("Адрес сервера:"), hostField_);
-    form->addRow(QStringLiteral("Порт:"), portField_);
     auto* card = new QFrame(page);
     card->setObjectName(QStringLiteral("cardHighlight"));
     card->setMaximumWidth(540);
@@ -235,7 +226,7 @@ QWidget* MainWindow::buildConnectPage()
     cardLayout->addWidget(title);
     cardLayout->addWidget(subtitle);
     cardLayout->addWidget(image, 0, Qt::AlignHCenter);
-    cardLayout->addLayout(form);
+    cardLayout->addWidget(targetLabel);
     cardLayout->addSpacing(4);
     cardLayout->addWidget(connectButton_);
     cardLayout->addWidget(connectStatusLabel_);
@@ -402,8 +393,6 @@ void MainWindow::applyState(UiState state)
 {
     state_ = state;
     const bool canConnect = state == UiState::Disconnected;
-    hostField_->setEnabled(canConnect);
-    portField_->setEnabled(canConnect);
     connectButton_->setEnabled(canConnect);
     stack_->setCurrentIndex(state == UiState::WaitingOpponent ? kSecretPage
                            : (state == UiState::Disconnected || state == UiState::Connecting)
@@ -507,16 +496,17 @@ void MainWindow::updateMySecretLabel()
 // Кнопка «Подключиться»: старт соединения.
 void MainWindow::onConnectClicked()
 {
-    QString host = hostField_->text().trimmed();
-    if (host.isEmpty()) {
-        host = QStringLiteral("127.0.0.1");
-        hostField_->setText(host);
+    if (host_.isEmpty()) {
+        connectStatusLabel_->setText(
+            QStringLiteral("Невозможно подключиться: не задан BOGDAN_IP. "
+                           "Задайте IP сервера в переменной окружения BOGDAN_IP и перезапустите клиент."));
+        setErrorStyle(connectStatusLabel_, true);
+        return;
     }
-    const int port = portField_->value();
-    connectStatusLabel_->setText(QStringLiteral("Подключение к %1:%2…").arg(host).arg(port));
+    connectStatusLabel_->setText(QStringLiteral("Подключение к %1:%2…").arg(host_).arg(port_));
     setErrorStyle(connectStatusLabel_, false);
     applyState(UiState::Connecting);
-    connection_->connectToServer(host, static_cast<quint16>(port));
+    connection_->connectToServer(host_, static_cast<quint16>(port_));
 }
 
 // Соединение закрыто: возврат к экрану подключения.
@@ -677,9 +667,7 @@ void MainWindow::onServerError(const QString& text)
 {
     appendLog(QStringLiteral("Ошибка: %1").arg(text));
     if (state_ == UiState::Disconnected || state_ == UiState::Connecting) {
-        const QString endpoint = QStringLiteral("%1:%2")
-                                     .arg(hostField_->text().trimmed())
-                                     .arg(portField_->value());
+        const QString endpoint = QStringLiteral("%1:%2").arg(host_).arg(port_);
         connectStatusLabel_->setText(connectionErrorMessage(text, endpoint));
         setErrorStyle(connectStatusLabel_, true);
         return;
