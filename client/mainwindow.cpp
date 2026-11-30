@@ -1,3 +1,5 @@
+// Реализация главного окна: экраны, обработка сообщений сервера и все диалоги.
+
 #include "mainwindow.h"
 
 #include <QDialog>
@@ -30,23 +32,27 @@ constexpr int kGamePage = 2;
 constexpr int kStateImageSide = 264;
 constexpr int kConnectImageSide = 190;
 constexpr int kSecretImageSide = 132;
+// Загружает и масштабирует PNG-состояние из ресурсов.
 QPixmap loadStatePixmap(const QString& name, int side)
 {
     return QPixmap(QStringLiteral(":/assets/state_%1.png").arg(name))
         .scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation);
 }
+// Создаёт QLabel и при необходимости задаёт objectName для стилей.
 QLabel* makeLabel(QWidget* parent, const QString& text = {}, const QString& name = {})
 {
     auto* label = new QLabel(text, parent);
     if (!name.isEmpty()) label->setObjectName(name);
     return label;
 }
+// Создаёт QPushButton и при необходимости задаёт objectName.
 QPushButton* makeButton(QWidget* parent, const QString& text, const QString& name = {})
 {
     auto* button = new QPushButton(text, parent);
     if (!name.isEmpty()) button->setObjectName(name);
     return button;
 }
+// Создаёт QLabel с картинкой-состоянием по центру.
 QLabel* makeImageLabel(QWidget* parent, const QString& name, int side)
 {
     auto* label = makeLabel(parent, {}, QStringLiteral("stateImage"));
@@ -54,6 +60,7 @@ QLabel* makeImageLabel(QWidget* parent, const QString& name, int side)
     label->setPixmap(loadStatePixmap(name, side));
     return label;
 }
+// Включает/выключает «красный» стиль метки (пересчёт QSS).
 void setErrorStyle(QLabel* label, bool error)
 {
     if (label->property("error").toBool() == error) {
@@ -63,6 +70,7 @@ void setErrorStyle(QLabel* label, bool error)
     label->style()->unpolish(label);
     label->style()->polish(label);
 }
+// Переводит сырой текст ошибки сокета в понятное сообщение.
 QString connectionErrorMessage(const QString& raw, const QString& endpoint)
 {
     if (raw.contains(QStringLiteral("refused"), Qt::CaseInsensitive)) {
@@ -77,6 +85,7 @@ QString connectionErrorMessage(const QString& raw, const QString& endpoint)
     }
     return raw;
 }
+// Прячет строки списка, не содержащие подстроку поиска.
 void filterList(QListWidget* list, const QString& text)
 {
     const QString needle = text.trimmed();
@@ -85,6 +94,7 @@ void filterList(QListWidget* list, const QString& text)
         item->setHidden(!needle.isEmpty() && !item->text().contains(needle, Qt::CaseInsensitive));
     }
 }
+// Возвращает страницу выбора персонажа в исходное (разблокированное) состояние.
 void resetSecretPage(QLineEdit* search, QListWidget* list, QPushButton* confirm)
 {
     search->clear();
@@ -92,6 +102,7 @@ void resetSecretPage(QLineEdit* search, QListWidget* list, QPushButton* confirm)
     list->setEnabled(true);
     confirm->setEnabled(true);
 }
+// Считает количество видимых (не скрытых) строк списка.
 int visibleItemCount(QListWidget* list)
 {
     int visible = 0;
@@ -102,6 +113,7 @@ int visibleItemCount(QListWidget* list)
 }
 }
 
+// Конструктор: строит UI, подключает сигналы Connection, задаёт адрес/порт.
 MainWindow::MainWindow(Connection* connection, const QString& host, int port,
                        const QString& envWarning, QWidget* parent)
     : QMainWindow(parent)
@@ -126,6 +138,7 @@ MainWindow::MainWindow(Connection* connection, const QString& host, int port,
     applyState(UiState::Disconnected);
 }
 
+// Диспетчер сообщений сервера: разбирает команду и вызывает обработчик.
 void MainWindow::onMessage(const QStringList& parts)
 {
     if (parts.isEmpty()) {
@@ -170,6 +183,7 @@ void MainWindow::onMessage(const QStringList& parts)
     }
 }
 
+// Создаёт стек из трёх страниц (подключение/выбор/игра).
 void MainWindow::buildUi()
 {
     setWindowTitle(QStringLiteral("Бой Акинаторов"));
@@ -182,6 +196,7 @@ void MainWindow::buildUi()
     setCentralWidget(stack_);
 }
 
+// Строит страницу подключения (адрес, порт, кнопка, статус).
 QWidget* MainWindow::buildConnectPage()
 {
     auto* page = new QWidget(this);
@@ -233,6 +248,7 @@ QWidget* MainWindow::buildConnectPage()
     return page;
 }
 
+// Строит страницу выбора персонажа (поиск, список, подтверждение).
 QWidget* MainWindow::buildSecretPage()
 {
     auto* page = new QWidget(this);
@@ -290,6 +306,7 @@ QWidget* MainWindow::buildSecretPage()
     return page;
 }
 
+// Строит игровую страницу (статус, кнопки действий, журнал, аватар).
 QWidget* MainWindow::buildGamePage()
 {
     auto* page = new QWidget(this);
@@ -380,6 +397,7 @@ QWidget* MainWindow::buildGamePage()
     return page;
 }
 
+// Применяет состояние: переключает экран, видимость/доступность кнопок, статус.
 void MainWindow::applyState(UiState state)
 {
     state_ = state;
@@ -436,6 +454,7 @@ void MainWindow::applyState(UiState state)
     stateImage_->setPixmap(loadStatePixmap(image, kStateImageSide));
 }
 
+// Сбрасывает данные матча (кандидаты, подсказки, журнал).
 void MainWindow::resetGameData(bool keepSecret)
 {
     askedQuestions_.clear();
@@ -450,13 +469,16 @@ void MainWindow::resetGameData(bool keepSecret)
     updateMySecretLabel();
 }
 
+// Добавляет строку в журнал партии.
 void MainWindow::appendLog(const QString& text) { logText_->appendPlainText(text); }
 
+// Обновляет счётчик кандидатов.
 void MainWindow::updateCandidatesLabel()
 {
     candidatesLabel_->setText(QStringLiteral("Кандидатов: %1").arg(candidatesCount_));
 }
 
+// Обновляет текст остатка подсказок.
 void MainWindow::updateHintsLabel()
 {
     QString text = QStringLiteral("Подсказки — дисперсия: %1, Random Forest: %2, CatBoost: %3")
@@ -469,6 +491,7 @@ void MainWindow::updateHintsLabel()
     hintsLabel_->setText(text);
 }
 
+// Обновляет подпись «Ваш персонаж».
 void MainWindow::updateMySecretLabel()
 {
     if (mySecretId_ < 0) {
@@ -481,6 +504,7 @@ void MainWindow::updateMySecretLabel()
                                               "про него.").arg(name));
 }
 
+// Кнопка «Подключиться»: старт соединения.
 void MainWindow::onConnectClicked()
 {
     QString host = hostField_->text().trimmed();
@@ -495,6 +519,7 @@ void MainWindow::onConnectClicked()
     connection_->connectToServer(host, static_cast<quint16>(port));
 }
 
+// Соединение закрыто: возврат к экрану подключения.
 void MainWindow::onConnectionClosed()
 {
     if (state_ != UiState::Connecting && state_ != UiState::Disconnected) {
@@ -504,6 +529,7 @@ void MainWindow::onConnectionClosed()
     applyState(UiState::Disconnected);
 }
 
+// WELCOME: запоминает номер игрока и показывает выбор персонажа.
 void MainWindow::onWelcome(int player)
 {
     localPlayer_ = player;
@@ -516,6 +542,7 @@ void MainWindow::onWelcome(int player)
     applyState(UiState::WaitingOpponent);
 }
 
+// «Загадать»: отправляет SECRET и блокирует выбор.
 void MainWindow::onConfirmSecretClicked()
 {
     if (state_ != UiState::WaitingOpponent) {
@@ -537,6 +564,7 @@ void MainWindow::onConfirmSecretClicked()
         QStringLiteral("Загадан «%1». Ожидание второго игрока…").arg(item->text()));
 }
 
+// START: сбрасывает данные, пишет в лог и ждёт хода.
 void MainWindow::onStart()
 {
     resetGameData(true);
@@ -549,6 +577,7 @@ void MainWindow::onStart()
     applyState(UiState::OpponentTurn);
 }
 
+// TURN: переключает состояние «ваш ход»/«ход соперника».
 void MainWindow::onTurnChanged(int player)
 {
     appendLog(player == localPlayer_ ? QStringLiteral("— Ваш ход —")
@@ -556,6 +585,7 @@ void MainWindow::onTurnChanged(int player)
     applyState(player == localPlayer_ ? UiState::MyTurn : UiState::OpponentTurn);
 }
 
+// ANSWER: обновляет кандидатов и пишет ответ в журнал.
 void MainWindow::onAnswer(int questionId, const QString& answer, int remaining,
                           const QString& hintKind, double hintMetric)
 {
@@ -579,6 +609,7 @@ void MainWindow::onAnswer(int questionId, const QString& answer, int remaining,
     applyState(UiState::OpponentTurn);
 }
 
+// HINTS: запоминает остаток подсказок и обновляет кнопки.
 void MainWindow::onHintStatus(int variance, int randomForest, int catBoost)
 {
     hintsLeftVariance_ = variance;
@@ -587,11 +618,13 @@ void MainWindow::onHintStatus(int variance, int randomForest, int catBoost)
     applyState(state_);
 }
 
+// OPPONENT: пишет в журнал вопрос соперника.
 void MainWindow::onOpponentAsked(int questionId, const QString& answer)
 {
     appendLog(QStringLiteral("Соперник спросил «%1» → %2").arg(questionText(questionId), answerText(answer)));
 }
 
+// CANDIDATES: открывает таблицу или диалог догадки.
 void MainWindow::onCandidates(const QList<int>& characterIds)
 {
     candidatesCount_ = characterIds.size();
@@ -609,6 +642,7 @@ void MainWindow::onCandidates(const QList<int>& characterIds)
     }
 }
 
+// REMOVED: обновляет счётчик после ручного удаления.
 void MainWindow::onRemoveOk(int remaining)
 {
     candidatesCount_ = remaining;
@@ -616,6 +650,7 @@ void MainWindow::onRemoveOk(int remaining)
     appendLog(QStringLiteral("Убрано вручную, осталось %1 кандидатов").arg(remaining));
 }
 
+// WRONG: промах — ход переходит сопернику.
 void MainWindow::onGuessResult()
 {
     hintUsedLastTurn_ = false;
@@ -623,6 +658,7 @@ void MainWindow::onGuessResult()
     applyState(UiState::OpponentTurn);
 }
 
+// OVER: объявляет победителя и итог.
 void MainWindow::onMatchOver(int winner, int characterId)
 {
     const bool won = winner == localPlayer_;
@@ -636,6 +672,7 @@ void MainWindow::onMatchOver(int winner, int characterId)
             : QStringLiteral("Вы проиграли. Соперник угадал «%1»").arg(character));
 }
 
+// ERROR: показывает ошибку (соединения или игровую).
 void MainWindow::onServerError(const QString& text)
 {
     appendLog(QStringLiteral("Ошибка: %1").arg(text));
@@ -655,6 +692,7 @@ void MainWindow::onServerError(const QString& text)
     setErrorStyle(statusLabel_, true);
 }
 
+// OPPONENT_LEFT: сообщает, что соперник отключился.
 void MainWindow::onOpponentDisconnected(const QString& text)
 {
     appendLog(QStringLiteral("Соперник отключился: %1").arg(text));
@@ -663,6 +701,7 @@ void MainWindow::onOpponentDisconnected(const QString& text)
     statusLabel_->setText(QStringLiteral("Противник отключился"));
 }
 
+// Универсальный диалог выбора элемента из списка с поиском.
 int MainWindow::pickItemDialog(const QString& title, const QString& okText,
                                const QList<QPair<QString, int>>& items)
 {
@@ -700,6 +739,7 @@ int MainWindow::pickItemDialog(const QString& title, const QString& okText,
     return item ? item->data(Qt::UserRole).toInt() : -1;
 }
 
+// Диалог выбора вопроса (исключая уже заданные).
 int MainWindow::askQuestionDialog()
 {
     QList<QPair<QString, int>> items;
@@ -711,6 +751,7 @@ int MainWindow::askQuestionDialog()
     return pickItemDialog(QStringLiteral("Задать вопрос"), QStringLiteral("Спросить"), items);
 }
 
+// Диалог выбора персонажа для догадки.
 int MainWindow::guessDialog(const QList<int>& characterIds)
 {
     QList<QPair<QString, int>> items;
@@ -724,6 +765,7 @@ int MainWindow::guessDialog(const QList<int>& characterIds)
     return pickItemDialog(QStringLiteral("Угадать персонажа"), QStringLiteral("Угадать"), items);
 }
 
+// Диалог таблицы кандидатов с поиском и ручным удалением.
 void MainWindow::openTableDialog(const QList<int>& characterIds)
 {
     QDialog dialog(this);
@@ -776,6 +818,7 @@ void MainWindow::openTableDialog(const QList<int>& characterIds)
     dialog.exec();
 }
 
+// «Задать вопрос»: выбирает вопрос и отправляет ASK.
 void MainWindow::onAskClicked()
 {
     if (state_ != UiState::MyTurn) {
@@ -789,6 +832,7 @@ void MainWindow::onAskClicked()
     applyState(UiState::WaitResult);
 }
 
+// Отправляет HINT и ждёт ответ.
 void MainWindow::requestHint(const QString& kind)
 {
     if (state_ != UiState::MyTurn) {
@@ -798,6 +842,7 @@ void MainWindow::requestHint(const QString& kind)
     applyState(UiState::WaitResult);
 }
 
+// Отправляет TABLE и запоминает, что открыть по ответу.
 void MainWindow::requestCandidates(PendingRequest pending)
 {
     if (state_ != UiState::MyTurn) {
@@ -807,6 +852,7 @@ void MainWindow::requestCandidates(PendingRequest pending)
     connection_->send(QStringLiteral("TABLE"));
 }
 
+// «Реванш»: отправляет REMATCH и возвращает к выбору персонажа.
 void MainWindow::onRematchClicked()
 {
     connection_->send(QStringLiteral("REMATCH"));
@@ -816,6 +862,7 @@ void MainWindow::onRematchClicked()
     applyState(UiState::WaitingOpponent);
 }
 
+// «Выход»: отправляет LEAVE, отключается, возвращает к экрану подключения.
 void MainWindow::onLeaveClicked()
 {
     connection_->send(QStringLiteral("LEAVE"));
@@ -824,18 +871,21 @@ void MainWindow::onLeaveClicked()
     applyState(UiState::Disconnected);
 }
 
+// Имя персонажа по id (или «#id» при выходе за границы).
 QString MainWindow::characterName(int id)
 {
     if (id < 0 || id >= gamecore::kCharacterCount) return QStringLiteral("#%1").arg(id);
     return QString::fromStdString(gamecore::characterNames()[static_cast<std::size_t>(id)]);
 }
 
+// Текст вопроса по id (или «#id»).
 QString MainWindow::questionText(int id)
 {
     if (id < 0 || id >= gamecore::kQuestionCount) return QStringLiteral("#%1").arg(id);
     return QString::fromStdString(gamecore::questionTexts()[static_cast<std::size_t>(id)]);
 }
 
+// «yes» → «Да», иначе «Нет».
 QString MainWindow::answerText(const QString& answer)
 {
     return answer == QStringLiteral("yes") ? QStringLiteral("Да") : QStringLiteral("Нет");

@@ -17,8 +17,7 @@ endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Core Network Widgets)
 
-add_subdirectory(gamecore)
-add_subdirectory(common)
+add_subdirectory(gamedata)
 add_subdirectory(client)
 
 add_custom_target(package-client

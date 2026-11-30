@@ -46,7 +46,7 @@ cmake --build build -j"$(nproc)"
 3. В поле «Адрес сервера» введите ZeroTier-IP сервера, порт — `9999`.
 4. Нажмите «Подключиться». Когда подключились оба игрока, выберите персонажа и играйте.
 
-Адрес также можно задать переменными `GAME_SERVER_HOST` и `GAME_SERVER_PORT`.
+Адрес сервера можно задать переменной `BOGDAN_IP` (ZeroTier-IP сервера) или `GAME_SERVER_HOST`; порт — `GAME_SERVER_PORT`.
 
 ## Windows: Qt DLL
 

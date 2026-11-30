@@ -1,3 +1,5 @@
+// Точка входа клиента: настройка стиля/иконки, адрес сервера из окружения, запуск окна.
+
 #include <QApplication>
 #include <QDebug>
 #include <QFile>
@@ -7,6 +9,7 @@
 #include "connection.h"
 #include "mainwindow.h"
 
+// Точка входа: стиль, иконка, адрес из BOGDAN_IP/GAME_SERVER_HOST и запуск окна.
 int main(int argc, char* argv[])
 {
     QApplication app(argc, argv);
@@ -17,7 +20,10 @@ int main(int argc, char* argv[])
         app.setStyleSheet(QString::fromUtf8(style.readAll()));
     }
     app.setWindowIcon(QIcon(QStringLiteral(":/assets/state_idle.png")));
-    QString host = qEnvironmentVariable("GAME_SERVER_HOST").trimmed();
+    QString host = qEnvironmentVariable("BOGDAN_IP").trimmed();
+    if (host.isEmpty()) {
+        host = qEnvironmentVariable("GAME_SERVER_HOST").trimmed();
+    }
     if (host.isEmpty()) {
         host = QStringLiteral("127.0.0.1");
     }
