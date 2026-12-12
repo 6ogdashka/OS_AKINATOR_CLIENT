@@ -1,27 +1,26 @@
 // Реализация главного окна: экраны, обработка сообщений сервера и все диалоги.
+// Интерфейс поднимается из mainwindow.ui, диалоги — из dialogs/*.ui.
 
 #include "mainwindow.h"
 
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QFrame>
-#include <QGridLayout>
-#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPixmap>
 #include <QPlainTextEdit>
 #include <QPushButton>
-#include <QStackedWidget>
 #include <QStyle>
-#include <QVBoxLayout>
 
 #include <cstddef>
 
 #include "connection.h"
 #include "gamecore/gamecore.h"
 #include "protocol.h"
+#include "ui_mainwindow.h"
+#include "ui_pickitemdialog.h"
+#include "ui_tabledialog.h"
 
 namespace {
 constexpr int kConnectPage = 0;
@@ -35,28 +34,6 @@ QPixmap loadStatePixmap(const QString& name, int side)
 {
     return QPixmap(QStringLiteral(":/assets/state_%1.png").arg(name))
         .scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-}
-// Создаёт QLabel и при необходимости задаёт objectName для стилей.
-QLabel* makeLabel(QWidget* parent, const QString& text = {}, const QString& name = {})
-{
-    auto* label = new QLabel(text, parent);
-    if (!name.isEmpty()) label->setObjectName(name);
-    return label;
-}
-// Создаёт QPushButton и при необходимости задаёт objectName.
-QPushButton* makeButton(QWidget* parent, const QString& text, const QString& name = {})
-{
-    auto* button = new QPushButton(text, parent);
-    if (!name.isEmpty()) button->setObjectName(name);
-    return button;
-}
-// Создаёт QLabel с картинкой-состоянием по центру.
-QLabel* makeImageLabel(QWidget* parent, const QString& name, int side)
-{
-    auto* label = makeLabel(parent, {}, QStringLiteral("stateImage"));
-    label->setAlignment(Qt::AlignCenter);
-    label->setPixmap(loadStatePixmap(name, side));
-    return label;
 }
 // Включает/выключает «красный» стиль метки (пересчёт QSS).
 void setErrorStyle(QLabel* label, bool error)
@@ -110,29 +87,104 @@ int visibleItemCount(QListWidget* list)
     }
     return visible;
 }
-}
-
-// Конструктор: строит UI, подключает сигналы Connection, задаёт адрес/порт.
+} // namespace
+// Конструктор: поднимает .ui, подключает сигналы Connection, задаёт адрес/порт.
 MainWindow::MainWindow(Connection* connection, const QString& host, int port,
                        const QString& envWarning, QWidget* parent)
     : QMainWindow(parent)
+    , ui(new Ui::MainWindow)
     , connection_(connection)
     , host_(host)
     , port_(port)
 {
-    buildUi();
+    ui->setupUi(this);
+    applyStyleRoles();
+    setupStaticImages();
+
+    const QString target = host_.isEmpty()
+        ? QStringLiteral("Адрес сервера не задан (переменная BOGDAN_IP)")
+        : QStringLiteral("Сервер: %1:%2").arg(host_).arg(port_);
+    ui->targetLabel->setText(target);
     if (!envWarning.isEmpty()) {
-        connectStatusLabel_->setText(envWarning);
+        ui->connectStatusLabel->setText(envWarning);
     }
+
+    // Заполняем список персонажей (только данные для отображения).
+    for (int id = 0; id < gamecore::kCharacterCount; ++id) {
+        auto* item = new QListWidgetItem(characterName(id), ui->characterList);
+        item->setData(Qt::UserRole, id);
+    }
+
     connect(connection_, &Connection::connected, this, [this]() {
-        connectButton_->setEnabled(false);
-        connectStatusLabel_->setText(QStringLiteral("Подключение установлено, ждём приветствия…"));
+        ui->connectButton->setEnabled(false);
+        ui->connectStatusLabel->setText(QStringLiteral("Подключение установлено, ждём приветствия…"));
     });
     connect(connection_, &Connection::messageReceived, this, &MainWindow::onMessage);
     connect(connection_, &Connection::errorOccurred, this, &MainWindow::onServerError);
     connect(connection_, &Connection::connectionClosed, this, &MainWindow::onConnectionClosed);
+
+    connect(ui->connectButton, &QPushButton::clicked, this, &MainWindow::onConnectClicked);
+    connect(ui->searchField, &QLineEdit::textChanged, this,
+            [this](const QString& text) { filterList(ui->characterList, text); });
+    connect(ui->characterList, &QListWidget::itemDoubleClicked, this,
+            [this](QListWidgetItem*) { onConfirmSecretClicked(); });
+    connect(ui->confirmSecretButton, &QPushButton::clicked, this,
+            &MainWindow::onConfirmSecretClicked);
+    connect(ui->askButton, &QPushButton::clicked, this, &MainWindow::onAskClicked);
+    connect(ui->hintVarianceButton, &QPushButton::clicked, this,
+            [this] { requestHint(QStringLiteral("variance")); });
+    connect(ui->hintRandomForestButton, &QPushButton::clicked, this,
+            [this] { requestHint(QStringLiteral("randomforest")); });
+    connect(ui->hintCatBoostButton, &QPushButton::clicked, this,
+            [this] { requestHint(QStringLiteral("catboost")); });
+    connect(ui->tableButton, &QPushButton::clicked, this,
+            [this] { requestCandidates(PendingRequest::Table); });
+    connect(ui->guessButton, &QPushButton::clicked, this,
+            [this] { requestCandidates(PendingRequest::Guess); });
+    connect(ui->rematchButton, &QPushButton::clicked, this, &MainWindow::onRematchClicked);
+    connect(ui->leaveButton, &QPushButton::clicked, this, &MainWindow::onLeaveClicked);
+
     resetGameData();
     applyState(UiState::Disconnected);
+}
+
+MainWindow::~MainWindow() { delete ui; }
+// QSS-стили выбираются по objectName, но в .ui имена должны быть уникальны,
+// поэтому «стилевые роли» (совпадающие с селекторами style.qss) ставим здесь.
+void MainWindow::applyStyleRoles()
+{
+    for (QWidget* page : {ui->connectPage, ui->secretPage, ui->gamePage}) {
+        page->setObjectName(QStringLiteral("page"));
+    }
+    ui->connectCard->setObjectName(QStringLiteral("cardHighlight"));
+    ui->avatarCard->setObjectName(QStringLiteral("cardHighlight"));
+    ui->secretCard->setObjectName(QStringLiteral("card"));
+    ui->actionsCard->setObjectName(QStringLiteral("card"));
+
+    for (QPushButton* button : {ui->connectButton, ui->confirmSecretButton,
+                                ui->askButton, ui->rematchButton}) {
+        button->setObjectName(QStringLiteral("primaryButton"));
+    }
+    for (QPushButton* button : {ui->hintVarianceButton, ui->hintRandomForestButton,
+                                ui->hintCatBoostButton}) {
+        button->setObjectName(QStringLiteral("hintButton"));
+    }
+    ui->leaveButton->setObjectName(QStringLiteral("dangerButton"));
+
+    for (QLabel* label : {ui->targetLabel, ui->connectStatusLabel, ui->secretStatusLabel}) {
+        label->setObjectName(QStringLiteral("mutedLabel"));
+    }
+    ui->candidatesLabel->setObjectName(QStringLiteral("statLabel"));
+    ui->hintsLabel->setObjectName(QStringLiteral("hintStat"));
+    ui->logTitle->setObjectName(QStringLiteral("pageSubtitle"));
+}
+
+// Загружает статичные картинки-состояния (динамическая ставится в applyState).
+void MainWindow::setupStaticImages()
+{
+    ui->connectImage->setPixmap(loadStatePixmap(QStringLiteral("idle"), kConnectImageSide));
+    ui->secretImage->setPixmap(loadStatePixmap(QStringLiteral("think"), kSecretImageSide));
+    ui->stateImage->setPixmap(loadStatePixmap(QStringLiteral("idle"), kStateImageSide));
 }
 
 // Диспетчер сообщений сервера: разбирает команду и вызывает обработчик.
@@ -179,222 +231,13 @@ void MainWindow::onMessage(const QStringList& parts)
         appendLog(QStringLiteral("Неизвестное сообщение сервера: %1").arg(cmd));
     }
 }
-
-// Создаёт стек из трёх страниц (подключение/выбор/игра).
-void MainWindow::buildUi()
-{
-    setWindowTitle(QStringLiteral("Бой Акинаторов"));
-    resize(1040, 720);
-    setMinimumSize(920, 640);
-    stack_ = new QStackedWidget(this);
-    stack_->addWidget(buildConnectPage());
-    stack_->addWidget(buildSecretPage());
-    stack_->addWidget(buildGamePage());
-    setCentralWidget(stack_);
-}
-
-// Строит страницу подключения (адрес, порт, кнопка, статус).
-QWidget* MainWindow::buildConnectPage()
-{
-    auto* page = new QWidget(this);
-    page->setObjectName(QStringLiteral("page"));
-    auto* title = makeLabel(page, QStringLiteral("БОЙ АКИНАТОРОВ"), QStringLiteral("brandTitle"));
-    title->setAlignment(Qt::AlignCenter);
-    auto* subtitle = makeLabel(page,
-        QStringLiteral("Дуэль на двоих: 60 персонажей, 139 вопросов и три ML-подсказки"),
-        QStringLiteral("brandSubtitle"));
-    subtitle->setAlignment(Qt::AlignCenter);
-    subtitle->setWordWrap(true);
-    auto* image = makeImageLabel(page, QStringLiteral("idle"), kConnectImageSide);
-    const QString target = host_.isEmpty()
-        ? QStringLiteral("Адрес сервера не задан (переменная BOGDAN_IP)")
-        : QStringLiteral("Сервер: %1:%2").arg(host_).arg(port_);
-    auto* targetLabel = makeLabel(page, target, QStringLiteral("mutedLabel"));
-    targetLabel->setAlignment(Qt::AlignCenter);
-    connectButton_ =
-        makeButton(page, QStringLiteral("Подключиться"), QStringLiteral("primaryButton"));
-    connectButton_->setCursor(Qt::PointingHandCursor);
-    connectStatusLabel_ = makeLabel(page, {}, QStringLiteral("mutedLabel"));
-    connectStatusLabel_->setWordWrap(true);
-    connectStatusLabel_->setAlignment(Qt::AlignCenter);
-    auto* card = new QFrame(page);
-    card->setObjectName(QStringLiteral("cardHighlight"));
-    card->setMaximumWidth(540);
-    auto* cardLayout = new QVBoxLayout(card);
-    cardLayout->setContentsMargins(28, 26, 28, 24);
-    cardLayout->setSpacing(12);
-    cardLayout->addWidget(title);
-    cardLayout->addWidget(subtitle);
-    cardLayout->addWidget(image, 0, Qt::AlignHCenter);
-    cardLayout->addWidget(targetLabel);
-    cardLayout->addSpacing(4);
-    cardLayout->addWidget(connectButton_);
-    cardLayout->addWidget(connectStatusLabel_);
-    auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(24, 24, 24, 24);
-    layout->addStretch();
-    layout->addWidget(card, 0, Qt::AlignHCenter);
-    layout->addStretch();
-    connect(connectButton_, &QPushButton::clicked, this, &MainWindow::onConnectClicked);
-    return page;
-}
-
-// Строит страницу выбора персонажа (поиск, список, подтверждение).
-QWidget* MainWindow::buildSecretPage()
-{
-    auto* page = new QWidget(this);
-    page->setObjectName(QStringLiteral("page"));
-    auto* title = makeLabel(page, QStringLiteral("Загадайте персонажа"), QStringLiteral("pageTitle"));
-    auto* subtitle = makeLabel(page,
-        QStringLiteral("Соперник будет задавать вопросы именно про него"),
-        QStringLiteral("pageSubtitle"));
-    subtitle->setWordWrap(true);
-    auto* image = makeImageLabel(page, QStringLiteral("think"), kSecretImageSide);
-    searchField_ = new QLineEdit(page);
-    searchField_->setObjectName(QStringLiteral("searchField"));
-    searchField_->setPlaceholderText(QStringLiteral("Поиск персонажа…"));
-    searchField_->setClearButtonEnabled(true);
-    characterList_ = new QListWidget(page);
-    characterList_->setAlternatingRowColors(true);
-    characterList_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    for (int id = 0; id < gamecore::kCharacterCount; ++id) {
-        auto* item = new QListWidgetItem(characterName(id), characterList_);
-        item->setData(Qt::UserRole, id);
-    }
-    confirmSecretButton_ =
-        makeButton(page, QStringLiteral("Загадать выбранного"), QStringLiteral("primaryButton"));
-    confirmSecretButton_->setCursor(Qt::PointingHandCursor);
-    secretStatusLabel_ = makeLabel(page, {}, QStringLiteral("mutedLabel"));
-    secretStatusLabel_->setWordWrap(true);
-    auto* headerText = new QVBoxLayout;
-    headerText->setSpacing(4);
-    headerText->addWidget(title);
-    headerText->addWidget(subtitle);
-    headerText->addStretch();
-    auto* header = new QHBoxLayout;
-    header->setSpacing(16);
-    header->addWidget(image);
-    header->addLayout(headerText, 1);
-    auto* card = new QFrame(page);
-    card->setObjectName(QStringLiteral("card"));
-    auto* cardLayout = new QVBoxLayout(card);
-    cardLayout->setContentsMargins(20, 18, 20, 18);
-    cardLayout->setSpacing(12);
-    cardLayout->addLayout(header);
-    cardLayout->addWidget(searchField_);
-    cardLayout->addWidget(characterList_, 1);
-    cardLayout->addWidget(confirmSecretButton_);
-    cardLayout->addWidget(secretStatusLabel_);
-    auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(20, 20, 20, 20);
-    layout->addWidget(card, 1);
-    connect(searchField_, &QLineEdit::textChanged, this,
-            [this](const QString& text) { filterList(characterList_, text); });
-    connect(characterList_, &QListWidget::itemDoubleClicked, this,
-            [this](QListWidgetItem*) { onConfirmSecretClicked(); });
-    connect(confirmSecretButton_, &QPushButton::clicked, this,
-            &MainWindow::onConfirmSecretClicked);
-    return page;
-}
-
-// Строит игровую страницу (статус, кнопки действий, журнал, аватар).
-QWidget* MainWindow::buildGamePage()
-{
-    auto* page = new QWidget(this);
-    page->setObjectName(QStringLiteral("page"));
-    statusLabel_ = makeLabel(page, {}, QStringLiteral("statusLabel"));
-    statusLabel_->setWordWrap(true);
-    mySecretLabel_ = makeLabel(page, {}, QStringLiteral("mySecretLabel"));
-    mySecretLabel_->setWordWrap(true);
-    mySecretLabel_->setAlignment(Qt::AlignCenter);
-    mySecretLabel_->setToolTip(QStringLiteral("Персонаж, которого вы загадали: соперник "
-                                              "задаёт вопросы именно про него."));
-    candidatesLabel_ = makeLabel(page, {}, QStringLiteral("statLabel"));
-    candidatesLabel_->setAlignment(Qt::AlignCenter);
-    hintsLabel_ = makeLabel(page, {}, QStringLiteral("hintStat"));
-    hintsLabel_->setWordWrap(true);
-    hintsLabel_->setAlignment(Qt::AlignCenter);
-    stateImage_ = makeImageLabel(page, QStringLiteral("idle"), kStateImageSide);
-    askButton_ = makeButton(page, QStringLiteral("Задать вопрос"), QStringLiteral("primaryButton"));
-    const auto makeHint = [page](const QString& text, const QString& name) {
-        auto* button = makeButton(page, text, QStringLiteral("hintButton"));
-        button->setToolTip(
-            QStringLiteral("Подсказка %1: по одной на партию, не две подсказки подряд").arg(name));
-        return button;
-    };
-    hintVarianceButton_ = makeHint(QStringLiteral("Подсказка: дисперсия"),
-                                   QStringLiteral("«дисперсия»"));
-    hintRandomForestButton_ = makeHint(QStringLiteral("Random Forest"),
-                                       QStringLiteral("Random Forest"));
-    hintCatBoostButton_ = makeHint(QStringLiteral("CatBoost"), QStringLiteral("CatBoost"));
-    tableButton_ = makeButton(page, QStringLiteral("Открыть таблицу"));
-    guessButton_ = makeButton(page, QStringLiteral("Угадать"));
-    rematchButton_ = makeButton(page, QStringLiteral("Реванш"), QStringLiteral("primaryButton"));
-    leaveButton_ = makeButton(page, QStringLiteral("Выход"), QStringLiteral("dangerButton"));
-    logText_ = new QPlainTextEdit(page);
-    logText_->setReadOnly(true);
-    logText_->setMinimumHeight(160);
-    auto* logTitle = makeLabel(page, QStringLiteral("Журнал партии"), QStringLiteral("pageSubtitle"));
-    auto* avatarCard = new QFrame(page);
-    avatarCard->setObjectName(QStringLiteral("cardHighlight"));
-    avatarCard->setFixedWidth(300);
-    auto* avatarLayout = new QVBoxLayout(avatarCard);
-    avatarLayout->setContentsMargins(16, 18, 16, 18);
-    avatarLayout->setSpacing(10);
-    avatarLayout->addWidget(stateImage_, 0, Qt::AlignHCenter);
-    avatarLayout->addWidget(mySecretLabel_);
-    avatarLayout->addWidget(candidatesLabel_);
-    avatarLayout->addWidget(hintsLabel_);
-    avatarLayout->addStretch();
-    auto* buttons = new QGridLayout;
-    buttons->setSpacing(10);
-    buttons->addWidget(askButton_, 0, 0, 1, 2);
-    buttons->addWidget(guessButton_, 0, 2);
-    buttons->addWidget(hintVarianceButton_, 1, 0);
-    buttons->addWidget(hintRandomForestButton_, 1, 1);
-    buttons->addWidget(hintCatBoostButton_, 1, 2);
-    buttons->addWidget(tableButton_, 2, 0, 1, 2);
-    buttons->addWidget(leaveButton_, 2, 2);
-    buttons->addWidget(rematchButton_, 3, 0, 1, 3);
-    auto* actionsCard = new QFrame(page);
-    actionsCard->setObjectName(QStringLiteral("card"));
-    auto* actionsLayout = new QVBoxLayout(actionsCard);
-    actionsLayout->setContentsMargins(16, 16, 16, 16);
-    actionsLayout->addLayout(buttons);
-    auto* right = new QVBoxLayout;
-    right->setSpacing(12);
-    right->addWidget(statusLabel_);
-    right->addWidget(actionsCard);
-    right->addWidget(logTitle);
-    right->addWidget(logText_, 1);
-    auto* layout = new QHBoxLayout(page);
-    layout->setContentsMargins(20, 20, 20, 20);
-    layout->setSpacing(16);
-    layout->addWidget(avatarCard, 0);
-    layout->addLayout(right, 1);
-    connect(askButton_, &QPushButton::clicked, this, &MainWindow::onAskClicked);
-    connect(hintVarianceButton_, &QPushButton::clicked, this,
-            [this] { requestHint(QStringLiteral("variance")); });
-    connect(hintRandomForestButton_, &QPushButton::clicked, this,
-            [this] { requestHint(QStringLiteral("randomforest")); });
-    connect(hintCatBoostButton_, &QPushButton::clicked, this,
-            [this] { requestHint(QStringLiteral("catboost")); });
-    connect(tableButton_, &QPushButton::clicked, this,
-            [this] { requestCandidates(PendingRequest::Table); });
-    connect(guessButton_, &QPushButton::clicked, this,
-            [this] { requestCandidates(PendingRequest::Guess); });
-    connect(rematchButton_, &QPushButton::clicked, this, &MainWindow::onRematchClicked);
-    connect(leaveButton_, &QPushButton::clicked, this, &MainWindow::onLeaveClicked);
-    return page;
-}
-
 // Применяет состояние: переключает экран, видимость/доступность кнопок, статус.
 void MainWindow::applyState(UiState state)
 {
     state_ = state;
     const bool canConnect = state == UiState::Disconnected;
-    connectButton_->setEnabled(canConnect);
-    stack_->setCurrentIndex(state == UiState::WaitingOpponent ? kSecretPage
+    ui->connectButton->setEnabled(canConnect);
+    ui->stack->setCurrentIndex(state == UiState::WaitingOpponent ? kSecretPage
                            : (state == UiState::Disconnected || state == UiState::Connecting)
                                ? kConnectPage
                                : kGamePage);
@@ -403,44 +246,45 @@ void MainWindow::applyState(UiState state)
     const bool matchOver = state == UiState::MatchOver;
     const bool showCandidates = myTurn || state == UiState::WaitResult;
     for (QPushButton* button :
-         {askButton_, hintVarianceButton_, hintRandomForestButton_, hintCatBoostButton_}) {
+         {ui->askButton, ui->hintVarianceButton, ui->hintRandomForestButton,
+          ui->hintCatBoostButton}) {
         button->setVisible(inGame);
     }
-    tableButton_->setVisible(showCandidates);
-    guessButton_->setVisible(showCandidates);
-    rematchButton_->setVisible(matchOver);
-    leaveButton_->setVisible(inGame || matchOver);
-    askButton_->setEnabled(myTurn);
-    tableButton_->setEnabled(myTurn);
-    guessButton_->setEnabled(myTurn);
+    ui->tableButton->setVisible(showCandidates);
+    ui->guessButton->setVisible(showCandidates);
+    ui->rematchButton->setVisible(matchOver);
+    ui->leaveButton->setVisible(inGame || matchOver);
+    ui->askButton->setEnabled(myTurn);
+    ui->tableButton->setEnabled(myTurn);
+    ui->guessButton->setEnabled(myTurn);
     const bool hints = myTurn && !hintUsedLastTurn_;
-    hintVarianceButton_->setEnabled(hints && hintsLeftVariance_ > 0);
-    hintRandomForestButton_->setEnabled(hints && hintsLeftRandomForest_ > 0);
-    hintCatBoostButton_->setEnabled(hints && hintsLeftCatBoost_ > 0);
+    ui->hintVarianceButton->setEnabled(hints && hintsLeftVariance_ > 0);
+    ui->hintRandomForestButton->setEnabled(hints && hintsLeftRandomForest_ > 0);
+    ui->hintCatBoostButton->setEnabled(hints && hintsLeftCatBoost_ > 0);
     QString image = QStringLiteral("idle");
     switch (state) {
     case UiState::MyTurn:
-        statusLabel_->setText(QStringLiteral("Ваш ход"));
+        ui->statusLabel->setText(QStringLiteral("Ваш ход"));
         image = QStringLiteral("think");
         break;
     case UiState::WaitResult:
-        statusLabel_->setText(QStringLiteral("Ожидание ответа…"));
+        ui->statusLabel->setText(QStringLiteral("Ожидание ответа…"));
         break;
     case UiState::OpponentTurn:
-        statusLabel_->setText(QStringLiteral("Ход соперника"));
+        ui->statusLabel->setText(QStringLiteral("Ход соперника"));
         break;
     case UiState::MatchOver:
-        statusLabel_->setText(QStringLiteral("Партия завершена"));
+        ui->statusLabel->setText(QStringLiteral("Партия завершена"));
         image = lastMatchWon_ ? QStringLiteral("happy") : QStringLiteral("hard");
         break;
     default:
-        statusLabel_->clear();
+        ui->statusLabel->clear();
         break;
     }
-    setErrorStyle(statusLabel_, false);
+    setErrorStyle(ui->statusLabel, false);
     updateCandidatesLabel();
     updateHintsLabel();
-    stateImage_->setPixmap(loadStatePixmap(image, kStateImageSide));
+    ui->stateImage->setPixmap(loadStatePixmap(image, kStateImageSide));
 }
 
 // Сбрасывает данные матча (кандидаты, подсказки, журнал).
@@ -454,17 +298,17 @@ void MainWindow::resetGameData(bool keepSecret)
     if (!keepSecret) {
         mySecretId_ = -1;
     }
-    logText_->clear();
+    ui->logText->clear();
     updateMySecretLabel();
 }
 
 // Добавляет строку в журнал партии.
-void MainWindow::appendLog(const QString& text) { logText_->appendPlainText(text); }
+void MainWindow::appendLog(const QString& text) { ui->logText->appendPlainText(text); }
 
 // Обновляет счётчик кандидатов.
 void MainWindow::updateCandidatesLabel()
 {
-    candidatesLabel_->setText(QStringLiteral("Кандидатов: %1").arg(candidatesCount_));
+    ui->candidatesLabel->setText(QStringLiteral("Кандидатов: %1").arg(candidatesCount_));
 }
 
 // Обновляет текст остатка подсказок.
@@ -477,34 +321,33 @@ void MainWindow::updateHintsLabel()
     if (hintUsedLastTurn_) {
         text += QStringLiteral(" · подсказка была в прошлый ход: сначала обычный вопрос");
     }
-    hintsLabel_->setText(text);
+    ui->hintsLabel->setText(text);
 }
 
 // Обновляет подпись «Ваш персонаж».
 void MainWindow::updateMySecretLabel()
 {
     if (mySecretId_ < 0) {
-        mySecretLabel_->setText(QStringLiteral("Ваш персонаж: не выбран"));
+        ui->mySecretLabel->setText(QStringLiteral("Ваш персонаж: не выбран"));
         return;
     }
     const QString name = characterName(mySecretId_);
-    mySecretLabel_->setText(QStringLiteral("Ваш персонаж: %1").arg(name));
-    mySecretLabel_->setToolTip(QStringLiteral("Вы загадали «%1» — соперник задаёт вопросы "
-                                              "про него.").arg(name));
+    ui->mySecretLabel->setText(QStringLiteral("Ваш персонаж: %1").arg(name));
+    ui->mySecretLabel->setToolTip(QStringLiteral("Вы загадали «%1» — соперник задаёт вопросы "
+                                                 "про него.").arg(name));
 }
-
 // Кнопка «Подключиться»: старт соединения.
 void MainWindow::onConnectClicked()
 {
     if (host_.isEmpty()) {
-        connectStatusLabel_->setText(
+        ui->connectStatusLabel->setText(
             QStringLiteral("Невозможно подключиться: не задан BOGDAN_IP. "
                            "Задайте IP сервера в переменной окружения BOGDAN_IP и перезапустите клиент."));
-        setErrorStyle(connectStatusLabel_, true);
+        setErrorStyle(ui->connectStatusLabel, true);
         return;
     }
-    connectStatusLabel_->setText(QStringLiteral("Подключение к %1:%2…").arg(host_).arg(port_));
-    setErrorStyle(connectStatusLabel_, false);
+    ui->connectStatusLabel->setText(QStringLiteral("Подключение к %1:%2…").arg(host_).arg(port_));
+    setErrorStyle(ui->connectStatusLabel, false);
     applyState(UiState::Connecting);
     connection_->connectToServer(host_, static_cast<quint16>(port_));
 }
@@ -513,9 +356,9 @@ void MainWindow::onConnectClicked()
 void MainWindow::onConnectionClosed()
 {
     if (state_ != UiState::Connecting && state_ != UiState::Disconnected) {
-        connectStatusLabel_->setText(QStringLiteral("Соединение с сервером закрыто"));
+        ui->connectStatusLabel->setText(QStringLiteral("Соединение с сервером закрыто"));
     }
-    secretStatusLabel_->clear();
+    ui->secretStatusLabel->clear();
     applyState(UiState::Disconnected);
 }
 
@@ -524,11 +367,11 @@ void MainWindow::onWelcome(int player)
 {
     localPlayer_ = player;
     resetGameData();
-    resetSecretPage(searchField_, characterList_, confirmSecretButton_);
-    characterList_->setCurrentRow(0);
-    secretStatusLabel_->setText(
+    resetSecretPage(ui->searchField, ui->characterList, ui->confirmSecretButton);
+    ui->characterList->setCurrentRow(0);
+    ui->secretStatusLabel->setText(
         QStringLiteral("Вы — игрок %1. Загадайте персонажа для соперника.").arg(player));
-    connectStatusLabel_->setText(QStringLiteral("Вы — игрок %1").arg(player));
+    ui->connectStatusLabel->setText(QStringLiteral("Вы — игрок %1").arg(player));
     applyState(UiState::WaitingOpponent);
 }
 
@@ -538,19 +381,19 @@ void MainWindow::onConfirmSecretClicked()
     if (state_ != UiState::WaitingOpponent) {
         return;
     }
-    QListWidgetItem* item = characterList_->currentItem();
+    QListWidgetItem* item = ui->characterList->currentItem();
     if (!item || item->isHidden()) {
-        secretStatusLabel_->setText(QStringLiteral("Выберите персонажа из списка"));
+        ui->secretStatusLabel->setText(QStringLiteral("Выберите персонажа из списка"));
         return;
     }
     const int id = item->data(Qt::UserRole).toInt();
     connection_->send(QStringLiteral("SECRET"), {QString::number(id)});
     mySecretId_ = id;
     updateMySecretLabel();
-    confirmSecretButton_->setEnabled(false);
-    characterList_->setEnabled(false);
-    searchField_->setEnabled(false);
-    secretStatusLabel_->setText(
+    ui->confirmSecretButton->setEnabled(false);
+    ui->characterList->setEnabled(false);
+    ui->searchField->setEnabled(false);
+    ui->secretStatusLabel->setText(
         QStringLiteral("Загадан «%1». Ожидание второго игрока…").arg(item->text()));
 }
 
@@ -611,9 +454,9 @@ void MainWindow::onHintStatus(int variance, int randomForest, int catBoost)
 // OPPONENT: пишет в журнал вопрос соперника.
 void MainWindow::onOpponentAsked(int questionId, const QString& answer)
 {
-    appendLog(QStringLiteral("Соперник спросил «%1» → %2").arg(questionText(questionId), answerText(answer)));
+    appendLog(QStringLiteral("Соперник спросил «%1» → %2")
+                  .arg(questionText(questionId), answerText(answer)));
 }
-
 // CANDIDATES: открывает таблицу или диалог догадки.
 void MainWindow::onCandidates(const QList<int>& characterIds)
 {
@@ -657,7 +500,7 @@ void MainWindow::onMatchOver(int winner, int characterId)
     appendLog(won ? QStringLiteral("Победа! Соперник загадал «%1».").arg(character)
                   : QStringLiteral("Поражение: соперник угадал «%1».").arg(character));
     applyState(UiState::MatchOver);
-    statusLabel_->setText(
+    ui->statusLabel->setText(
         won ? QStringLiteral("Вы победили! Соперник загадал «%1»").arg(character)
             : QStringLiteral("Вы проиграли. Соперник угадал «%1»").arg(character));
 }
@@ -668,28 +511,27 @@ void MainWindow::onServerError(const QString& text)
     appendLog(QStringLiteral("Ошибка: %1").arg(text));
     if (state_ == UiState::Disconnected || state_ == UiState::Connecting) {
         const QString endpoint = QStringLiteral("%1:%2").arg(host_).arg(port_);
-        connectStatusLabel_->setText(connectionErrorMessage(text, endpoint));
-        setErrorStyle(connectStatusLabel_, true);
+        ui->connectStatusLabel->setText(connectionErrorMessage(text, endpoint));
+        setErrorStyle(ui->connectStatusLabel, true);
         return;
     }
     pending_ = PendingRequest::None;
     if (state_ == UiState::WaitResult) {
         applyState(UiState::MyTurn);
     }
-    statusLabel_->setText(QStringLiteral("Ошибка: %1").arg(text));
-    setErrorStyle(statusLabel_, true);
+    ui->statusLabel->setText(QStringLiteral("Ошибка: %1").arg(text));
+    setErrorStyle(ui->statusLabel, true);
 }
 
 // OPPONENT_LEFT: сообщает, что соперник отключился.
 void MainWindow::onOpponentDisconnected(const QString& text)
 {
     appendLog(QStringLiteral("Соперник отключился: %1").arg(text));
-    connectStatusLabel_->setText(text);
+    ui->connectStatusLabel->setText(text);
     applyState(UiState::WaitResult);
-    statusLabel_->setText(QStringLiteral("Противник отключился"));
+    ui->statusLabel->setText(QStringLiteral("Противник отключился"));
 }
-
-// Универсальный диалог выбора элемента из списка с поиском.
+// Универсальный диалог выбора элемента из списка с поиском (диалог из .ui).
 int MainWindow::pickItemDialog(const QString& title, const QString& okText,
                                const QList<QPair<QString, int>>& items)
 {
@@ -697,33 +539,27 @@ int MainWindow::pickItemDialog(const QString& title, const QString& okText,
         return -1;
     }
     QDialog dialog(this);
+    Ui::PickItemDialog ui;
+    ui.setupUi(&dialog);
     dialog.setWindowTitle(title);
     dialog.resize(440, 520);
-    auto* search = new QLineEdit(&dialog);
-    search->setPlaceholderText(QStringLiteral("Поиск…"));
-    auto* list = new QListWidget(&dialog);
     for (const auto& [text, id] : items) {
-        auto* item = new QListWidgetItem(text, list);
+        auto* item = new QListWidgetItem(text, ui.list);
         item->setData(Qt::UserRole, id);
     }
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    buttons->button(QDialogButtonBox::Ok)->setText(okText);
-    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Отмена"));
-    auto* layout = new QVBoxLayout(&dialog);
-    layout->addWidget(search);
-    layout->addWidget(list, 1);
-    layout->addWidget(buttons);
-    connect(search, &QLineEdit::textChanged, &dialog,
-            [list](const QString& text) { filterList(list, text); });
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    connect(list, &QListWidget::itemDoubleClicked, &dialog,
+    ui.buttons->button(QDialogButtonBox::Ok)->setText(okText);
+    ui.buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Отмена"));
+    connect(ui.search, &QLineEdit::textChanged, &dialog,
+            [list = ui.list](const QString& text) { filterList(list, text); });
+    connect(ui.buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(ui.buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(ui.list, &QListWidget::itemDoubleClicked, &dialog,
             [&dialog](QListWidgetItem*) { dialog.accept(); });
-    list->setCurrentRow(0);
+    ui.list->setCurrentRow(0);
     if (dialog.exec() != QDialog::Accepted) {
         return -1;
     }
-    QListWidgetItem* item = list->currentItem();
+    QListWidgetItem* item = ui.list->currentItem();
     return item ? item->data(Qt::UserRole).toInt() : -1;
 }
 
@@ -752,43 +588,29 @@ int MainWindow::guessDialog(const QList<int>& characterIds)
     }
     return pickItemDialog(QStringLiteral("Угадать персонажа"), QStringLiteral("Угадать"), items);
 }
-
-// Диалог таблицы кандидатов с поиском и ручным удалением.
+// Диалог таблицы кандидатов с поиском и ручным удалением (диалог из .ui).
 void MainWindow::openTableDialog(const QList<int>& characterIds)
 {
     QDialog dialog(this);
+    Ui::TableDialog ui;
+    ui.setupUi(&dialog);
     dialog.setWindowTitle(QStringLiteral("Таблица кандидатов"));
     dialog.resize(440, 540);
-    auto* countLabel =
-        new QLabel(QStringLiteral("Кандидатов: %1").arg(characterIds.size()), &dialog);
-    auto* search = new QLineEdit(&dialog);
-    search->setPlaceholderText(QStringLiteral("Поиск…"));
-    auto* list = new QListWidget(&dialog);
-    list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    ui.countLabel->setText(QStringLiteral("Кандидатов: %1").arg(characterIds.size()));
     for (int id : characterIds) {
-        auto* item = new QListWidgetItem(characterName(id), list);
+        auto* item = new QListWidgetItem(characterName(id), ui.list);
         item->setData(Qt::UserRole, id);
     }
-    auto* removeButton = new QPushButton(QStringLiteral("Удалить выбранных"), &dialog);
-    auto* closeButton = new QPushButton(QStringLiteral("Закрыть"), &dialog);
-    auto* layout = new QVBoxLayout(&dialog);
-    layout->addWidget(countLabel);
-    layout->addWidget(search);
-    layout->addWidget(list, 1);
-    auto* row = new QHBoxLayout;
-    row->addWidget(removeButton);
-    row->addStretch();
-    row->addWidget(closeButton);
-    layout->addLayout(row);
-    const auto refresh = [list, countLabel] {
-        countLabel->setText(QStringLiteral("Кандидатов: %1").arg(visibleItemCount(list)));
+    const auto refresh = [label = ui.countLabel, list = ui.list] {
+        label->setText(QStringLiteral("Кандидатов: %1").arg(visibleItemCount(list)));
     };
-    connect(search, &QLineEdit::textChanged, &dialog, [list, refresh](const QString& text) {
-        filterList(list, text);
-        refresh();
-    });
-    connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
-    connect(removeButton, &QPushButton::clicked, this, [this, list, refresh] {
+    connect(ui.search, &QLineEdit::textChanged, &dialog,
+            [list = ui.list, refresh](const QString& text) {
+                filterList(list, text);
+                refresh();
+            });
+    connect(ui.closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
+    connect(ui.removeButton, &QPushButton::clicked, this, [this, list = ui.list, refresh] {
         const auto selected = list->selectedItems();
         if (selected.isEmpty()) {
             return;
@@ -845,8 +667,8 @@ void MainWindow::onRematchClicked()
 {
     connection_->send(QStringLiteral("REMATCH"));
     resetGameData();
-    resetSecretPage(searchField_, characterList_, confirmSecretButton_);
-    secretStatusLabel_->setText(QStringLiteral("Загадайте персонажа для реванша."));
+    resetSecretPage(ui->searchField, ui->characterList, ui->confirmSecretButton);
+    ui->secretStatusLabel->setText(QStringLiteral("Загадайте персонажа для реванша."));
     applyState(UiState::WaitingOpponent);
 }
 
@@ -855,7 +677,7 @@ void MainWindow::onLeaveClicked()
 {
     connection_->send(QStringLiteral("LEAVE"));
     connection_->disconnectFromServer();
-    connectStatusLabel_->setText(QStringLiteral("Вы вышли из игры"));
+    ui->connectStatusLabel->setText(QStringLiteral("Вы вышли из игры"));
     applyState(UiState::Disconnected);
 }
 
@@ -878,3 +700,10 @@ QString MainWindow::answerText(const QString& answer)
 {
     return answer == QStringLiteral("yes") ? QStringLiteral("Да") : QStringLiteral("Нет");
 }
+
+
+
+
+
+
+

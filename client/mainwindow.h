@@ -2,6 +2,7 @@
 
 // Главное окно клиента: три экрана (подключение, выбор персонажа, игра),
 // обработка сообщений сервера и диалоги (вопрос, таблица, догадка).
+// Оформление окна задаётся в mainwindow.ui, диалоги — в dialogs/*.ui.
 // Логика игры — на сервере; окно лишь отображает состояние и шлёт команды.
 
 #include <QList>
@@ -12,22 +13,20 @@
 #include <QStringList>
 
 class Connection;
-class QLabel;
-class QLineEdit;
-class QListWidget;
-class QPlainTextEdit;
-class QPushButton;
-class QStackedWidget;
+
+namespace Ui {
+class MainWindow;
+}
 
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
 public:
-    // Создаёт окно: строит интерфейс, подписывается на сигналы Connection,
+    // Создаёт окно: поднимает .ui, подписывается на сигналы Connection,
     // берёт адрес/порт из окружения и показывает предупреждение, если не заданы.
     explicit MainWindow(Connection* connection, const QString& host, int port,
                         const QString& envWarning, QWidget* parent = nullptr);
-    ~MainWindow() override = default;
+    ~MainWindow() override;
 private slots:
     void onConnectClicked();                   // кнопка «Подключиться»: старт соединения
     void onConnectionClosed();                 // соединение закрыто: возврат к экрану подключения
@@ -42,10 +41,8 @@ private:
                          OpponentTurn, MatchOver };
     // Какой диалог открыть, когда придёт ответ на TABLE.
     enum class PendingRequest { None, Table, Guess };
-    void buildUi();                            // создать QStackedWidget с тремя страницами
-    QWidget* buildConnectPage();               // собрать страницу подключения
-    QWidget* buildSecretPage();                // собрать страницу выбора персонажа
-    QWidget* buildGamePage();                  // собрать игровую страницу
+    void applyStyleRoles();                    // проставить objectName-«роли» для QSS
+    void setupStaticImages();                  // загрузить статичные картинки-состояния
     void applyState(UiState state);            // переключить экран и доступность кнопок
     void resetGameData(bool keepSecret = false); // очистить состояние матча
     void appendLog(const QString& text);       // дописать строку в журнал партии
@@ -76,35 +73,12 @@ private:
     static QString questionText(int id);       // текст вопроса по id (или «#id»)
     static QString answerText(const QString& answer); // "yes" → «Да», иначе «Нет»
 
+    Ui::MainWindow* ui = nullptr;              // сгенерированный из mainwindow.ui интерфейс
+
     // --- Подключение ---
     Connection* connection_ = nullptr;            // сетевой слой (сигналы/команды)
-    QStackedWidget* stack_ = nullptr;             // контейнер из трёх страниц
     QString host_;                                // адрес сервера из BOGDAN_IP
     int port_ = 9999;                             // порт сервера (из GAME_SERVER_PORT)
-    QPushButton* connectButton_ = nullptr;        // кнопка «Подключиться»
-    QLabel* connectStatusLabel_ = nullptr;        // статус подключения
-
-    // --- Страница выбора персонажа ---
-    QLineEdit* searchField_ = nullptr;            // поиск по списку персонажей
-    QListWidget* characterList_ = nullptr;        // список персонажей
-    QPushButton* confirmSecretButton_ = nullptr;  // «Загадать выбранного»
-    QLabel* secretStatusLabel_ = nullptr;         // статус выбора
-
-    // --- Игровая страница ---
-    QLabel* statusLabel_ = nullptr;               // текущий статус («Ваш ход» и т.п.)
-    QLabel* mySecretLabel_ = nullptr;             // подпись «Ваш персонаж»
-    QLabel* candidatesLabel_ = nullptr;           // счётчик кандидатов
-    QLabel* hintsLabel_ = nullptr;                // остаток подсказок
-    QLabel* stateImage_ = nullptr;                // картинка-состояние
-    QPlainTextEdit* logText_ = nullptr;           // журнал партии
-    QPushButton* askButton_ = nullptr;            // «Задать вопрос»
-    QPushButton* hintVarianceButton_ = nullptr;   // подсказка «дисперсия»
-    QPushButton* hintRandomForestButton_ = nullptr; // подсказка Random Forest
-    QPushButton* hintCatBoostButton_ = nullptr;   // подсказка CatBoost
-    QPushButton* tableButton_ = nullptr;          // «Открыть таблицу»
-    QPushButton* guessButton_ = nullptr;          // «Угадать»
-    QPushButton* rematchButton_ = nullptr;        // «Реванш»
-    QPushButton* leaveButton_ = nullptr;          // «Выход»
 
     // --- Состояние ---
     UiState state_ = UiState::Disconnected;       // текущий экран/фаза

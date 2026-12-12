@@ -1,52 +1,58 @@
 # Бой Акинаторов — клиент
 
-GUI-клиент для игры «Бой Акинаторов». Сервер и игровая логика — в отдельном репозитории: https://github.com/6ogdashka/OS_AKINATOR_SERVER
+GUI-клиент для игры «Бой Акинаторов» на Qt Widgets. Оформление окна и диалогов
+описано в `.ui`-файлах (Qt Designer), сборка — через qmake и `.pro`.
+Сервер и игровая логика — в отдельном репозитории: https://github.com/6ogdashka/OS_AKINATOR_SERVER
 
 Клиент подключается к серверу по ZeroTier и не требует Python, numpy или серверных файлов.
 
 ## Что нужно
 
 - Windows, Linux или macOS.
-- Qt 6.5+ и Qt Creator; для запуска готового клиента — Qt 6 runtime.
+- Qt 6.5+ (модули Core, Network, Widgets) и Qt Creator; для запуска готового клиента — Qt 6 runtime.
 - ZeroTier на машине игрока (адрес сервера сообщает хозяин сервера).
-- CMake и компилятор C++17 для сборки.
+- Компилятор C++17 и qmake (входят в комплект Qt).
+
+## Структура проекта (qmake)
+
+- `OS_AKINATOR_CLIENT.pro` — корневой проект (`SUBDIRS`).
+- `gamedata/gamedata.pro` — динамическая библиотека `gamecore` (имена персонажей и вопросы).
+- `client/client.pro` — GUI-клиент `akinator-client`.
+- `client/mainwindow.ui` — главное окно: три экрана (подключение, выбор персонажа, игра).
+- `client/dialogs/pickitemdialog.ui`, `client/dialogs/tabledialog.ui` — диалоги выбора и таблицы кандидатов.
+- `client/style.qss`, `client/assets/*.png` — оформление и картинки (упакованы в `resources.qrc`).
 
 ## Сборка в Qt Creator
 
 1. `File → Open File or Project…`
-2. Выбрать `CMakeLists.txt` в корне этого репозитория.
+2. Выбрать `OS_AKINATOR_CLIENT.pro` в корне этого репозитория.
 3. Выбрать комплект Qt 6 → `Configure Project`.
 4. `Build → Build Project` (`Ctrl+B`).
 5. `Run` (`Ctrl+R`).
 
-Готовый клиент появится в `build/bin`:
+Готовый клиент появится в папке сборки `build/bin`:
 
 - `akinator-client` (`akinator-client.exe` в Windows);
 - `libgamecore.so` / `gamecore.dll` — runtime-библиотека рядом с клиентом.
 
-Собрать клиентскую папку для раздачи:
-
-```bash
-cmake --build build --target package-client
-```
-
-Результат: `build/dist/client`.
-
 ## Сборка через терминал
 
 ```bash
-cmake -S . -B build
-cmake --build build -j"$(nproc)"
+mkdir build && cd build
+qmake ../OS_AKINATOR_CLIENT.pro   # или qmake6, если qmake указывает на Qt 5
+make -j"$(nproc)"
 ```
+
+Результат — `build/bin/akinator-client` и `build/bin/libgamecore.so`.
+Запускать нужно всю папку `bin` целиком (клиенту нужна библиотека рядом).
 
 ## Подключение
 
 1. Установите ZeroTier и вступите в сеть сервера (network ID и авторизацию выдаёт хозяин сервера).
-2. Запустите клиент.
-3. В поле «Адрес сервера» введите ZeroTier-IP сервера, порт — `9999`.
-4. Нажмите «Подключиться». Когда подключились оба игрока, выберите персонажа и играйте.
+2. Задайте адрес сервера переменной окружения `BOGDAN_IP` (ZeroTier-IP сервера); порт — `GAME_SERVER_PORT` (по умолчанию `9999`).
+3. Запустите клиент и нажмите «Подключиться». Когда подключились оба игрока, выберите персонажа и играйте.
 
-Адрес сервера можно задать переменной `BOGDAN_IP` (ZeroTier-IP сервера) или `GAME_SERVER_HOST`; порт — `GAME_SERVER_PORT`.
+Адрес сервера читается только из переменной `BOGDAN_IP`; порт — из `GAME_SERVER_PORT`.
 
 ## Windows: Qt DLL
 
@@ -63,7 +69,7 @@ windeployqt akinator-client.exe
 | `Connection refused` | сервер не запущен, неверный ZeroTier-IP/порт |
 | «Сервер занят» | лобби рассчитано на 2 игроков |
 | Не найден `Qt6Widgets.dll` | выполнить `windeployqt akinator-client.exe` |
-| Не найден `gamecore.dll` / `libgamecore.so` | переносить всю папку `bin`/`dist/client`, а не один `.exe` |
+| Не найден `gamecore.dll` / `libgamecore.so` | переносить всю папку `bin`, а не один `.exe` |
 | Машины не видят друг друга | проверить ZeroTier (`OK`) и `Auth` на my.zerotier.com |
 
 ## Сервер
