@@ -26,9 +26,9 @@ namespace {
 constexpr int kConnectPage = 0;
 constexpr int kSecretPage = 1;
 constexpr int kGamePage = 2;
-constexpr int kStateImageSide = 264;
-constexpr int kConnectImageSide = 190;
-constexpr int kSecretImageSide = 132;
+constexpr int kStateImageSide = 200;
+constexpr int kConnectImageSide = 340;
+constexpr int kSecretImageSide = 96;
 // Загружает и масштабирует PNG-состояние из ресурсов.
 QPixmap loadStatePixmap(const QString& name, int side)
 {
@@ -98,7 +98,6 @@ MainWindow::MainWindow(Connection* connection, const QString& host, int port,
     , port_(port)
 {
     ui->setupUi(this);
-    applyStyleRoles();
     setupStaticImages();
 
     const QString target = host_.isEmpty()
@@ -149,35 +148,6 @@ MainWindow::MainWindow(Connection* connection, const QString& host, int port,
 }
 
 MainWindow::~MainWindow() { delete ui; }
-// QSS-стили выбираются по objectName, но в .ui имена должны быть уникальны,
-// поэтому «стилевые роли» (совпадающие с селекторами style.qss) ставим здесь.
-void MainWindow::applyStyleRoles()
-{
-    for (QWidget* page : {ui->connectPage, ui->secretPage, ui->gamePage}) {
-        page->setObjectName(QStringLiteral("page"));
-    }
-    ui->connectCard->setObjectName(QStringLiteral("cardHighlight"));
-    ui->avatarCard->setObjectName(QStringLiteral("cardHighlight"));
-    ui->secretCard->setObjectName(QStringLiteral("card"));
-    ui->actionsCard->setObjectName(QStringLiteral("card"));
-
-    for (QPushButton* button : {ui->connectButton, ui->confirmSecretButton,
-                                ui->askButton, ui->rematchButton}) {
-        button->setObjectName(QStringLiteral("primaryButton"));
-    }
-    for (QPushButton* button : {ui->hintVarianceButton, ui->hintRandomForestButton,
-                                ui->hintCatBoostButton}) {
-        button->setObjectName(QStringLiteral("hintButton"));
-    }
-    ui->leaveButton->setObjectName(QStringLiteral("dangerButton"));
-
-    for (QLabel* label : {ui->targetLabel, ui->connectStatusLabel, ui->secretStatusLabel}) {
-        label->setObjectName(QStringLiteral("mutedLabel"));
-    }
-    ui->candidatesLabel->setObjectName(QStringLiteral("statLabel"));
-    ui->hintsLabel->setObjectName(QStringLiteral("hintStat"));
-    ui->logTitle->setObjectName(QStringLiteral("pageSubtitle"));
-}
 
 // Загружает статичные картинки-состояния (динамическая ставится в applyState).
 void MainWindow::setupStaticImages()

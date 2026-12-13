@@ -15,10 +15,6 @@ int main(int argc, char* argv[])
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("akinator-client"));
     QApplication::setStyle(QStringLiteral("Fusion"));
-    QFile style(QStringLiteral(":/style.qss"));
-    if (style.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        app.setStyleSheet(QString::fromUtf8(style.readAll()));
-    }
     app.setWindowIcon(QIcon(QStringLiteral(":/assets/state_idle.png")));
 
     // Адрес сервера — только из переменной окружения BOGDAN_IP (поля ввода нет).
@@ -42,6 +38,14 @@ int main(int argc, char* argv[])
 
     Connection connection;
     MainWindow window(&connection, host, port, warning);
+
+    // Стиль ставим после создания окна: .ui уже проставил динамические свойства role,
+    // по которым style.qss выбирает оформление. Иначе стартовая страница полируется
+    // раньше и не получает стили по свойствам.
+    QFile style(QStringLiteral(":/style.qss"));
+    if (style.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        app.setStyleSheet(QString::fromUtf8(style.readAll()));
+    }
     window.show();
     return app.exec();
 }

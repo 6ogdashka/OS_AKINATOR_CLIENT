@@ -41,7 +41,6 @@ private:
                          OpponentTurn, MatchOver };
     // Какой диалог открыть, когда придёт ответ на TABLE.
     enum class PendingRequest { None, Table, Guess };
-    void applyStyleRoles();                    // проставить objectName-«роли» для QSS
     void setupStaticImages();                  // загрузить статичные картинки-состояния
     void applyState(UiState state);            // переключить экран и доступность кнопок
     void resetGameData(bool keepSecret = false); // очистить состояние матча

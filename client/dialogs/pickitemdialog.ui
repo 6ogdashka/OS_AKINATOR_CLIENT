@@ -10,10 +10,21 @@
     <height>520</height>
    </rect>
   </property>
+  <property name="minimumSize">
+   <size>
+    <width>400</width>
+    <height>440</height>
+   </size>
+  </property>
   <property name="windowTitle">
    <string>Выбор</string>
   </property>
   <layout class="QVBoxLayout" name="pickItemLayout">
+   <property name="leftMargin"><number>16</number></property>
+   <property name="topMargin"><number>16</number></property>
+   <property name="rightMargin"><number>16</number></property>
+   <property name="bottomMargin"><number>16</number></property>
+   <property name="spacing"><number>10</number></property>
    <item>
     <widget class="QLineEdit" name="search">
      <property name="placeholderText">
