@@ -1,3 +1,6 @@
+# Kilo agent files
+.kilo/
+
 # Сборка qmake / Qt Creator
 build/
 build-*/
