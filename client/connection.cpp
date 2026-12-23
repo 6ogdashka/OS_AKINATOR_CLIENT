@@ -48,12 +48,6 @@ void Connection::onConnected() { emit connected(); }
 void Connection::onReadyRead()
 {
     buffer_.append(socket_.readAll());
-    if (buffer_.size() > proto::kMaxLineBytes) {
-        buffer_.clear();
-        emit errorOccurred(QStringLiteral("Сервер прислал слишком длинное сообщение"));
-        socket_.abort();
-        return;
-    }
     for (const QString& line : proto::takeLines(&buffer_)) {
         emit messageReceived(proto::parseLine(line));
     }

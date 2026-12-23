@@ -7,7 +7,7 @@ TEMPLATE = app
 TARGET = akinator-client
 CONFIG += c++17
 
-# Рядом с исполняемым файлом кладём libgamecore.
+# Рядом с исполняемым файлом кладём статическую библиотеку данных.
 DESTDIR = $$OUT_PWD/../bin
 
 INCLUDEPATH += \
@@ -17,8 +17,8 @@ INCLUDEPATH += \
 
 FORMS += \
     mainwindow.ui \
-    dialogs/pickitemdialog.ui \
-    dialogs/tabledialog.ui
+    pickitemdialog.ui \
+    tabledialog.ui
 
 HEADERS += \
     connection.h \
@@ -33,10 +33,6 @@ RESOURCES += resources.qrc
 
 LIBS += -L$$OUT_PWD/../bin -lgamecore
 
-# Исполняемый файл ищет libgamecore рядом с собой ($ORIGIN / @loader_path).
 unix:!macx {
-    QMAKE_LFLAGS += -Wl,-rpath,\'\$$ORIGIN\'
-}
-macx {
-    QMAKE_LFLAGS += -Wl,-rpath,\'@loader_path\'
+    LIBS += -ldl
 }

@@ -1,10 +1,14 @@
-// Реализация главного окна: экраны, обработка сообщений сервера и все диалоги.
-// Интерфейс поднимается из mainwindow.ui, диалоги — из dialogs/*.ui.
+// Реализация главного окна: экраны, обработка сообщений сервера и диалоги.
+// Интерфейс поднимается из mainwindow.ui, диалоги — из pickitemdialog.ui и tabledialog.ui.
 
 #include "mainwindow.h"
 
+#include <QCoreApplication>
+#include <QDebug>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QFileInfo>
+#include <QHash>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -17,10 +21,20 @@
 
 #include "connection.h"
 #include "gamecore/gamecore.h"
-#include "protocol.h"
 #include "ui_mainwindow.h"
 #include "ui_pickitemdialog.h"
 #include "ui_tabledialog.h"
+
+#if defined(_WIN32)
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#  define DYNHELPER_CALL __cdecl
+#else
+#  include <dlfcn.h>
+#  define DYNHELPER_CALL
+#endif
 
 namespace {
 constexpr int kConnectPage = 0;
@@ -61,6 +75,103 @@ QString connectionErrorMessage(const QString& raw, const QString& endpoint)
     }
     return raw;
 }
+// Возвращает страницу выбора персонажа в исходное (разблокированное) состояние.
+void resetSecretPage(QLineEdit* search, QListWidget* list, QPushButton* confirm)
+{
+    search->clear();
+    search->setEnabled(true);
+    list->setEnabled(true);
+    confirm->setEnabled(true);
+}
+// «yes» → «Да», иначе «Нет».
+using DynHelperAnswerTextFn = const char* (DYNHELPER_CALL *)(int);
+
+bool callHelperAnswerText(bool isYes, QString* result)
+{
+#if defined(Q_OS_WIN)
+    QString path = QCoreApplication::applicationDirPath() + QStringLiteral("/dynhelper.dll");
+#elif defined(Q_OS_MACOS)
+    QString path = QCoreApplication::applicationDirPath() + QStringLiteral("/libdynhelper.dylib");
+#else
+    QString path = QCoreApplication::applicationDirPath() + QStringLiteral("/libdynhelper.so");
+    if (!QFileInfo::exists(path)) {
+        path = QCoreApplication::applicationDirPath() + QStringLiteral("/libdynhelper.so.1");
+    }
+#endif
+    if (!QFileInfo::exists(path)) {
+        qWarning().noquote() << QStringLiteral("Не найдена библиотека dynhelper: %1").arg(path);
+        return false;
+    }
+
+#if defined(_WIN32)
+    HMODULE library = LoadLibraryW(reinterpret_cast<LPCWSTR>(path.utf16()));
+    if (!library) {
+        qWarning().noquote() << QStringLiteral("Не удалось загрузить dynhelper: %1").arg(path);
+        return false;
+    }
+    DynHelperAnswerTextFn function = reinterpret_cast<DynHelperAnswerTextFn>(
+        GetProcAddress(library, "helper_answer_text"));
+    bool ok = function != nullptr;
+    if (ok) {
+        const char* text = function(isYes ? 1 : 0);
+        if (text) {
+            *result = QString::fromUtf8(text);
+        } else {
+            ok = false;
+        }
+    } else {
+        qWarning().noquote() << QStringLiteral("В dynhelper нет символа helper_answer_text");
+    }
+    FreeLibrary(library);
+    return ok;
+#else
+    void* library = dlopen(path.toUtf8().constData(), RTLD_NOW | RTLD_LOCAL);
+    if (!library) {
+        qWarning().noquote() << QString::fromUtf8(dlerror());
+        return false;
+    }
+    dlerror();
+    DynHelperAnswerTextFn function =
+        reinterpret_cast<DynHelperAnswerTextFn>(dlsym(library, "helper_answer_text"));
+    const char* error = dlerror();
+    bool ok = error == nullptr && function != nullptr;
+    if (ok) {
+        const char* text = function(isYes ? 1 : 0);
+        if (text) {
+            *result = QString::fromUtf8(text);
+        } else {
+            ok = false;
+        }
+    } else {
+        qWarning().noquote() << QString::fromUtf8(error ? error : "Символ helper_answer_text не найден");
+    }
+    dlclose(library);
+    return ok;
+#endif
+}
+
+QString answerText(const QString& answer)
+{
+    const bool isYes = answer == QStringLiteral("yes");
+    QString result;
+    if (callHelperAnswerText(isYes, &result)) {
+        return result;
+    }
+    return isYes ? QStringLiteral("Да") : QStringLiteral("Нет");
+}
+
+// Имя персонажа по id.
+QString characterName(int id)
+{
+    return QString::fromStdString(gamecore::characterNames()[static_cast<std::size_t>(id)]);
+}
+
+// Текст вопроса по id.
+QString questionText(int id)
+{
+    return QString::fromStdString(gamecore::questionTexts()[static_cast<std::size_t>(id)]);
+}
+
 // Прячет строки списка, не содержащие подстроку поиска.
 void filterList(QListWidget* list, const QString& text)
 {
@@ -70,14 +181,7 @@ void filterList(QListWidget* list, const QString& text)
         item->setHidden(!needle.isEmpty() && !item->text().contains(needle, Qt::CaseInsensitive));
     }
 }
-// Возвращает страницу выбора персонажа в исходное (разблокированное) состояние.
-void resetSecretPage(QLineEdit* search, QListWidget* list, QPushButton* confirm)
-{
-    search->clear();
-    search->setEnabled(true);
-    list->setEnabled(true);
-    confirm->setEnabled(true);
-}
+
 // Считает количество видимых (не скрытых) строк списка.
 int visibleItemCount(QListWidget* list)
 {
@@ -86,6 +190,100 @@ int visibleItemCount(QListWidget* list)
         visible += list->item(row)->isHidden() ? 0 : 1;
     }
     return visible;
+}
+
+// Универсальный диалог выбора элемента из списка с поиском (диалог из .ui).
+int pickItem(const QString& title, const QString& okText,
+             const QList<QPair<QString, int>>& items, QWidget* parent)
+{
+    if (items.isEmpty()) {
+        return -1;
+    }
+    QDialog dialog(parent);
+    Ui::PickItemDialog ui;
+    ui.setupUi(&dialog);
+    dialog.setWindowTitle(title);
+    dialog.resize(440, 520);
+    for (const auto& [text, id] : items) {
+        auto* item = new QListWidgetItem(text, ui.list);
+        item->setData(Qt::UserRole, id);
+    }
+    ui.buttons->button(QDialogButtonBox::Ok)->setText(okText);
+    ui.buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Отмена"));
+    QObject::connect(ui.search, &QLineEdit::textChanged, &dialog,
+            [list = ui.list](const QString& text) { filterList(list, text); });
+    QObject::connect(ui.buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(ui.buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(ui.list, &QListWidget::itemDoubleClicked, &dialog,
+            [&dialog](QListWidgetItem*) { dialog.accept(); });
+    ui.list->setCurrentRow(0);
+    if (dialog.exec() != QDialog::Accepted) {
+        return -1;
+    }
+    QListWidgetItem* item = ui.list->currentItem();
+    return item ? item->data(Qt::UserRole).toInt() : -1;
+}
+
+// Диалог выбора вопроса (исключая уже заданные).
+int pickQuestion(const QSet<int>& asked, QWidget* parent)
+{
+    QList<QPair<QString, int>> items;
+    for (int id = 0; id < gamecore::kQuestionCount; ++id) {
+        if (!asked.contains(id)) {
+            items.append({questionText(id), id});
+        }
+    }
+    return pickItem(QStringLiteral("Задать вопрос"), QStringLiteral("Спросить"), items, parent);
+}
+
+// Диалог выбора персонажа для догадки.
+int guessCharacter(const QList<int>& characterIds, QWidget* parent)
+{
+    QList<QPair<QString, int>> items;
+    for (int id : characterIds) {
+        items.append({characterName(id), id});
+    }
+    return pickItem(QStringLiteral("Угадать персонажа"), QStringLiteral("Угадать"), items, parent);
+}
+
+// Диалог таблицы кандидатов с поиском и ручным удалением (диалог из .ui).
+void candidateTable(const QList<int>& characterIds, Connection* connection, QWidget* parent)
+{
+    QDialog dialog(parent);
+    Ui::TableDialog ui;
+    ui.setupUi(&dialog);
+    dialog.setWindowTitle(QStringLiteral("Таблица кандидатов"));
+    dialog.resize(440, 540);
+    ui.countLabel->setText(QStringLiteral("Кандидатов: %1").arg(characterIds.size()));
+    for (int id : characterIds) {
+        auto* item = new QListWidgetItem(characterName(id), ui.list);
+        item->setData(Qt::UserRole, id);
+    }
+    const auto refresh = [label = ui.countLabel, list = ui.list] {
+        label->setText(QStringLiteral("Кандидатов: %1").arg(visibleItemCount(list)));
+    };
+    QObject::connect(ui.search, &QLineEdit::textChanged, &dialog,
+            [list = ui.list, refresh](const QString& text) {
+                filterList(list, text);
+                refresh();
+            });
+    QObject::connect(ui.closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
+    QObject::connect(ui.removeButton, &QPushButton::clicked, &dialog, [connection, list = ui.list, refresh] {
+        const auto selected = list->selectedItems();
+        if (selected.isEmpty()) {
+            return;
+        }
+        QStringList ids;
+        for (const QListWidgetItem* item : selected) {
+            ids << QString::number(item->data(Qt::UserRole).toInt());
+        }
+        connection->send(QStringLiteral("REMOVE"), ids);
+        for (QListWidgetItem* item : selected) {
+            delete list->takeItem(list->row(item));
+        }
+        refresh();
+    });
+    dialog.exec();
 }
 } // namespace
 // Конструктор: поднимает .ui, подключает сигналы Connection, задаёт адрес/порт.
@@ -157,48 +355,27 @@ void MainWindow::setupStaticImages()
     ui->stateImage->setPixmap(loadStatePixmap(QStringLiteral("idle"), kStateImageSide));
 }
 
-// Диспетчер сообщений сервера: разбирает команду и вызывает обработчик.
+// Диспетчер сообщений сервера: по имени команды вызывает нужный обработчик.
 void MainWindow::onMessage(const QStringList& parts)
 {
-    if (parts.isEmpty()) {
-        return;
-    }
-    const QString& cmd = parts[0];
-    if (cmd == QLatin1String("WELCOME")) {
-        onWelcome(parts.value(1).toInt());
-    } else if (cmd == QLatin1String("START")) {
-        onStart();
-    } else if (cmd == QLatin1String("TURN")) {
-        onTurnChanged(parts.value(1).toInt());
-    } else if (cmd == QLatin1String("ANSWER")) {
-        if (parts.size() < 4) {
-            appendLog(QStringLiteral("Некорректное сообщение ANSWER"));
-        } else {
-            onAnswer(parts[1].toInt(), parts[2], parts[3].toInt(), parts.value(4),
-                     parts.value(5).toDouble());
-        }
-    } else if (cmd == QLatin1String("HINTS")) {
-        onHintStatus(parts.value(1).toInt(), parts.value(2).toInt(), parts.value(3).toInt());
-    } else if (cmd == QLatin1String("OPPONENT") && parts.size() >= 3) {
-        onOpponentAsked(parts[1].toInt(), parts[2]);
-    } else if (cmd == QLatin1String("CANDIDATES")) {
-        QList<int> ids;
-        for (int i = 1; i < parts.size(); ++i) {
-            ids << parts[i].toInt();
-        }
-        onCandidates(ids);
-    } else if (cmd == QLatin1String("REMOVED")) {
-        onRemoveOk(parts.value(1).toInt());
-    } else if (cmd == QLatin1String("WRONG")) {
-        onGuessResult();
-    } else if (cmd == QLatin1String("OVER")) {
-        onMatchOver(parts.value(1).toInt(), parts.value(2).toInt());
-    } else if (cmd == QLatin1String("ERROR")) {
-        onServerError(parts.mid(1).join(QLatin1Char(' ')));
-    } else if (cmd == QLatin1String("OPPONENT_LEFT")) {
-        onOpponentDisconnected(parts.mid(1).join(QLatin1Char(' ')));
-    } else {
-        appendLog(QStringLiteral("Неизвестное сообщение сервера: %1").arg(cmd));
+    using Handler = void (MainWindow::*)(const QStringList&);
+    static const QHash<QString, Handler> handlers{
+        {QStringLiteral("WELCOME"), &MainWindow::onWelcome},
+        {QStringLiteral("START"), &MainWindow::onStart},
+        {QStringLiteral("TURN"), &MainWindow::onTurnChanged},
+        {QStringLiteral("ANSWER"), &MainWindow::onAnswer},
+        {QStringLiteral("HINTS"), &MainWindow::onHintStatus},
+        {QStringLiteral("OPPONENT"), &MainWindow::onOpponentAsked},
+        {QStringLiteral("CANDIDATES"), &MainWindow::onCandidates},
+        {QStringLiteral("REMOVED"), &MainWindow::onRemoveOk},
+        {QStringLiteral("WRONG"), &MainWindow::onGuessResult},
+        {QStringLiteral("OVER"), &MainWindow::onMatchOver},
+        {QStringLiteral("ERROR"), &MainWindow::onError},
+        {QStringLiteral("OPPONENT_LEFT"), &MainWindow::onOpponentDisconnected},
+    };
+    const auto it = handlers.constFind(parts.value(0));
+    if (it != handlers.constEnd()) {
+        (this->*it.value())(parts);
     }
 }
 // Применяет состояние: переключает экран, видимость/доступность кнопок, статус.
@@ -333,8 +510,9 @@ void MainWindow::onConnectionClosed()
 }
 
 // WELCOME: запоминает номер игрока и показывает выбор персонажа.
-void MainWindow::onWelcome(int player)
+void MainWindow::onWelcome(const QStringList& parts)
 {
+    const int player = parts.value(1).toInt();
     localPlayer_ = player;
     resetGameData();
     resetSecretPage(ui->searchField, ui->characterList, ui->confirmSecretButton);
@@ -368,7 +546,7 @@ void MainWindow::onConfirmSecretClicked()
 }
 
 // START: сбрасывает данные, пишет в лог и ждёт хода.
-void MainWindow::onStart()
+void MainWindow::onStart(const QStringList&)
 {
     resetGameData(true);
     appendLog(QStringLiteral("Партия начинается."));
@@ -381,17 +559,22 @@ void MainWindow::onStart()
 }
 
 // TURN: переключает состояние «ваш ход»/«ход соперника».
-void MainWindow::onTurnChanged(int player)
+void MainWindow::onTurnChanged(const QStringList& parts)
 {
+    const int player = parts.value(1).toInt();
     appendLog(player == localPlayer_ ? QStringLiteral("— Ваш ход —")
                                      : QStringLiteral("— Ход соперника —"));
     applyState(player == localPlayer_ ? UiState::MyTurn : UiState::OpponentTurn);
 }
 
 // ANSWER: обновляет кандидатов и пишет ответ в журнал.
-void MainWindow::onAnswer(int questionId, const QString& answer, int remaining,
-                          const QString& hintKind, double hintMetric)
+void MainWindow::onAnswer(const QStringList& parts)
 {
+    const int questionId = parts.value(1).toInt();
+    const QString answer = parts.value(2);
+    const int remaining = parts.value(3).toInt();
+    const QString hintKind = parts.value(4);
+    const double hintMetric = parts.value(5).toDouble();
     askedQuestions_.insert(questionId);
     candidatesCount_ = remaining;
     hintUsedLastTurn_ = !hintKind.isEmpty();
@@ -413,31 +596,40 @@ void MainWindow::onAnswer(int questionId, const QString& answer, int remaining,
 }
 
 // HINTS: запоминает остаток подсказок и обновляет кнопки.
-void MainWindow::onHintStatus(int variance, int randomForest, int catBoost)
+void MainWindow::onHintStatus(const QStringList& parts)
 {
-    hintsLeftVariance_ = variance;
-    hintsLeftRandomForest_ = randomForest;
-    hintsLeftCatBoost_ = catBoost;
+    hintsLeftVariance_ = parts.value(1).toInt();
+    hintsLeftRandomForest_ = parts.value(2).toInt();
+    hintsLeftCatBoost_ = parts.value(3).toInt();
     applyState(state_);
 }
 
 // OPPONENT: пишет в журнал вопрос соперника.
-void MainWindow::onOpponentAsked(int questionId, const QString& answer)
+void MainWindow::onOpponentAsked(const QStringList& parts)
 {
     appendLog(QStringLiteral("Соперник спросил «%1» → %2")
-                  .arg(questionText(questionId), answerText(answer)));
+                  .arg(questionText(parts.value(1).toInt()),
+                       answerText(parts.value(2))));
 }
 // CANDIDATES: открывает таблицу или диалог догадки.
-void MainWindow::onCandidates(const QList<int>& characterIds)
+void MainWindow::onCandidates(const QStringList& parts)
 {
+    QList<int> characterIds;
+    for (int i = 1; i < parts.size(); ++i) {
+        characterIds << parts.value(i).toInt();
+    }
     candidatesCount_ = characterIds.size();
     updateCandidatesLabel();
     const PendingRequest pending = pending_;
     pending_ = PendingRequest::None;
     if (pending == PendingRequest::Table) {
-        openTableDialog(characterIds);
+        candidateTable(characterIds, connection_, this);
     } else if (pending == PendingRequest::Guess) {
-        const int chosen = guessDialog(characterIds);
+        if (characterIds.isEmpty()) {
+            appendLog(QStringLiteral("Список кандидатов пуст — угадывать некого."));
+            return;
+        }
+        const int chosen = guessCharacter(characterIds, this);
         if (chosen >= 0) {
             connection_->send(QStringLiteral("GUESS"), {QString::number(chosen)});
             applyState(UiState::WaitResult);
@@ -446,15 +638,16 @@ void MainWindow::onCandidates(const QList<int>& characterIds)
 }
 
 // REMOVED: обновляет счётчик после ручного удаления.
-void MainWindow::onRemoveOk(int remaining)
+void MainWindow::onRemoveOk(const QStringList& parts)
 {
+    const int remaining = parts.value(1).toInt();
     candidatesCount_ = remaining;
     updateCandidatesLabel();
     appendLog(QStringLiteral("Убрано вручную, осталось %1 кандидатов").arg(remaining));
 }
 
 // WRONG: промах — ход переходит сопернику.
-void MainWindow::onGuessResult()
+void MainWindow::onGuessResult(const QStringList&)
 {
     hintUsedLastTurn_ = false;
     appendLog(QStringLiteral("Неверная догадка — ход переходит к сопернику."));
@@ -462,8 +655,10 @@ void MainWindow::onGuessResult()
 }
 
 // OVER: объявляет победителя и итог.
-void MainWindow::onMatchOver(int winner, int characterId)
+void MainWindow::onMatchOver(const QStringList& parts)
 {
+    const int winner = parts.value(1).toInt();
+    const int characterId = parts.value(2).toInt();
     const bool won = winner == localPlayer_;
     lastMatchWon_ = won;
     const QString character = characterName(characterId);
@@ -473,6 +668,12 @@ void MainWindow::onMatchOver(int winner, int characterId)
     ui->statusLabel->setText(
         won ? QStringLiteral("Вы победили! Соперник загадал «%1»").arg(character)
             : QStringLiteral("Вы проиграли. Соперник угадал «%1»").arg(character));
+}
+
+// ERROR из сообщения сервера: передаёт текст в общий обработчик ошибок.
+void MainWindow::onError(const QStringList& parts)
+{
+    onServerError(parts.mid(1).join(QLatin1Char(' ')));
 }
 
 // ERROR: показывает ошибку (соединения или игровую).
@@ -494,117 +695,21 @@ void MainWindow::onServerError(const QString& text)
 }
 
 // OPPONENT_LEFT: сообщает, что соперник отключился.
-void MainWindow::onOpponentDisconnected(const QString& text)
+void MainWindow::onOpponentDisconnected(const QStringList& parts)
 {
+    const QString text = parts.mid(1).join(QLatin1Char(' '));
     appendLog(QStringLiteral("Соперник отключился: %1").arg(text));
     ui->connectStatusLabel->setText(text);
     applyState(UiState::WaitResult);
     ui->statusLabel->setText(QStringLiteral("Противник отключился"));
 }
-// Универсальный диалог выбора элемента из списка с поиском (диалог из .ui).
-int MainWindow::pickItemDialog(const QString& title, const QString& okText,
-                               const QList<QPair<QString, int>>& items)
-{
-    if (items.isEmpty()) {
-        return -1;
-    }
-    QDialog dialog(this);
-    Ui::PickItemDialog ui;
-    ui.setupUi(&dialog);
-    dialog.setWindowTitle(title);
-    dialog.resize(440, 520);
-    for (const auto& [text, id] : items) {
-        auto* item = new QListWidgetItem(text, ui.list);
-        item->setData(Qt::UserRole, id);
-    }
-    ui.buttons->button(QDialogButtonBox::Ok)->setText(okText);
-    ui.buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Отмена"));
-    connect(ui.search, &QLineEdit::textChanged, &dialog,
-            [list = ui.list](const QString& text) { filterList(list, text); });
-    connect(ui.buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(ui.buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    connect(ui.list, &QListWidget::itemDoubleClicked, &dialog,
-            [&dialog](QListWidgetItem*) { dialog.accept(); });
-    ui.list->setCurrentRow(0);
-    if (dialog.exec() != QDialog::Accepted) {
-        return -1;
-    }
-    QListWidgetItem* item = ui.list->currentItem();
-    return item ? item->data(Qt::UserRole).toInt() : -1;
-}
-
-// Диалог выбора вопроса (исключая уже заданные).
-int MainWindow::askQuestionDialog()
-{
-    QList<QPair<QString, int>> items;
-    for (int id = 0; id < gamecore::kQuestionCount; ++id) {
-        if (!askedQuestions_.contains(id)) {
-            items.append({questionText(id), id});
-        }
-    }
-    return pickItemDialog(QStringLiteral("Задать вопрос"), QStringLiteral("Спросить"), items);
-}
-
-// Диалог выбора персонажа для догадки.
-int MainWindow::guessDialog(const QList<int>& characterIds)
-{
-    QList<QPair<QString, int>> items;
-    for (int id : characterIds) {
-        items.append({characterName(id), id});
-    }
-    if (items.isEmpty()) {
-        appendLog(QStringLiteral("Список кандидатов пуст — угадывать некого."));
-        return -1;
-    }
-    return pickItemDialog(QStringLiteral("Угадать персонажа"), QStringLiteral("Угадать"), items);
-}
-// Диалог таблицы кандидатов с поиском и ручным удалением (диалог из .ui).
-void MainWindow::openTableDialog(const QList<int>& characterIds)
-{
-    QDialog dialog(this);
-    Ui::TableDialog ui;
-    ui.setupUi(&dialog);
-    dialog.setWindowTitle(QStringLiteral("Таблица кандидатов"));
-    dialog.resize(440, 540);
-    ui.countLabel->setText(QStringLiteral("Кандидатов: %1").arg(characterIds.size()));
-    for (int id : characterIds) {
-        auto* item = new QListWidgetItem(characterName(id), ui.list);
-        item->setData(Qt::UserRole, id);
-    }
-    const auto refresh = [label = ui.countLabel, list = ui.list] {
-        label->setText(QStringLiteral("Кандидатов: %1").arg(visibleItemCount(list)));
-    };
-    connect(ui.search, &QLineEdit::textChanged, &dialog,
-            [list = ui.list, refresh](const QString& text) {
-                filterList(list, text);
-                refresh();
-            });
-    connect(ui.closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
-    connect(ui.removeButton, &QPushButton::clicked, this, [this, list = ui.list, refresh] {
-        const auto selected = list->selectedItems();
-        if (selected.isEmpty()) {
-            return;
-        }
-        QStringList ids;
-        for (const QListWidgetItem* item : selected) {
-            ids << QString::number(item->data(Qt::UserRole).toInt());
-        }
-        connection_->send(QStringLiteral("REMOVE"), ids);
-        for (QListWidgetItem* item : selected) {
-            delete list->takeItem(list->row(item));
-        }
-        refresh();
-    });
-    dialog.exec();
-}
-
 // «Задать вопрос»: выбирает вопрос и отправляет ASK.
 void MainWindow::onAskClicked()
 {
     if (state_ != UiState::MyTurn) {
         return;
     }
-    const int questionId = askQuestionDialog();
+    const int questionId = pickQuestion(askedQuestions_, this);
     if (questionId < 0) {
         return;
     }
@@ -650,30 +755,4 @@ void MainWindow::onLeaveClicked()
     ui->connectStatusLabel->setText(QStringLiteral("Вы вышли из игры"));
     applyState(UiState::Disconnected);
 }
-
-// Имя персонажа по id (или «#id» при выходе за границы).
-QString MainWindow::characterName(int id)
-{
-    if (id < 0 || id >= gamecore::kCharacterCount) return QStringLiteral("#%1").arg(id);
-    return QString::fromStdString(gamecore::characterNames()[static_cast<std::size_t>(id)]);
-}
-
-// Текст вопроса по id (или «#id»).
-QString MainWindow::questionText(int id)
-{
-    if (id < 0 || id >= gamecore::kQuestionCount) return QStringLiteral("#%1").arg(id);
-    return QString::fromStdString(gamecore::questionTexts()[static_cast<std::size_t>(id)]);
-}
-
-// «yes» → «Да», иначе «Нет».
-QString MainWindow::answerText(const QString& answer)
-{
-    return answer == QStringLiteral("yes") ? QStringLiteral("Да") : QStringLiteral("Нет");
-}
-
-
-
-
-
-
 

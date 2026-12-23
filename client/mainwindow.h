@@ -1,13 +1,11 @@
 #pragma once
 
-// Главное окно клиента: три экрана (подключение, выбор персонажа, игра),
-// обработка сообщений сервера и диалоги (вопрос, таблица, догадка).
-// Оформление окна задаётся в mainwindow.ui, диалоги — в dialogs/*.ui.
+// Главное окно клиента: три экрана (подключение, выбор персонажа, игра)
+// и обработка сообщений сервера.
+// Оформление окна задаётся в mainwindow.ui, диалоги — в mainwindow.cpp и pickitemdialog.ui/tabledialog.ui.
 // Логика игры — на сервере; окно лишь отображает состояние и шлёт команды.
 
-#include <QList>
 #include <QMainWindow>
-#include <QPair>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -35,6 +33,7 @@ private slots:
     void onAskClicked();                       // «Задать вопрос»: диалог вопроса + ASK
     void onRematchClicked();                   // «Реванш»: REMATCH и возврат к выбору персонажа
     void onLeaveClicked();                     // «Выход»: LEAVE и отключение
+
 private:
     // Экран/фаза интерфейса.
     enum class UiState { Disconnected, Connecting, WaitingOpponent, MyTurn, WaitResult,
@@ -48,29 +47,21 @@ private:
     void updateCandidatesLabel();              // обновить счётчик кандидатов
     void updateHintsLabel();                   // обновить остаток подсказок
     void updateMySecretLabel();                // обновить подпись «Ваш персонаж»
-    void onWelcome(int player);                // WELCOME: запомнить номер игрока
-    void onStart();                            // START: старт партии, сброс и запись в лог
-    void onTurnChanged(int player);            // TURN: чей ход — переключить состояние
-    void onAnswer(int questionId, const QString& answer, int remaining,
-                  const QString& hintKind, double hintMetric); // ANSWER: лог ответа
-    void onHintStatus(int variance, int randomForest, int catBoost); // HINTS: остаток подсказок
-    void onOpponentAsked(int questionId, const QString& answer);     // OPPONENT: лог вопроса соперника
-    void onCandidates(const QList<int>& characterIds); // CANDIDATES: таблица или диалог догадки
-    void onRemoveOk(int remaining);            // REMOVED: обновить счётчик и лог
-    void onGuessResult();                      // WRONG: промах, ход перешёл сопернику
-    void onMatchOver(int winner, int characterId);    // OVER: итог партии
-    void onServerError(const QString& text);          // ERROR: показать ошибку
-    void onOpponentDisconnected(const QString& text); // OPPONENT_LEFT: соперник ушёл
+    void onWelcome(const QStringList& parts);      // WELCOME: запомнить номер игрока
+    void onStart(const QStringList& parts);        // START: старт партии, сброс и запись в лог
+    void onTurnChanged(const QStringList& parts);  // TURN: чей ход — переключить состояние
+    void onAnswer(const QStringList& parts);       // ANSWER: лог ответа
+    void onHintStatus(const QStringList& parts);   // HINTS: остаток подсказок
+    void onOpponentAsked(const QStringList& parts); // OPPONENT: лог вопроса соперника
+    void onCandidates(const QStringList& parts);   // CANDIDATES: таблица или диалог догадки
+    void onRemoveOk(const QStringList& parts);     // REMOVED: обновить счётчик и лог
+    void onGuessResult(const QStringList& parts);  // WRONG: промах, ход перешёл сопернику
+    void onMatchOver(const QStringList& parts);    // OVER: итог партии
+    void onError(const QStringList& parts);        // ERROR: показать ошибку из сообщения
+    void onServerError(const QString& text);       // ошибка соединения или сервера
+    void onOpponentDisconnected(const QStringList& parts); // OPPONENT_LEFT: соперник ушёл
     void requestCandidates(PendingRequest pending);   // запросить список кандидатов (TABLE)
     void requestHint(const QString& kind);            // запросить подсказку (HINT)
-    int pickItemDialog(const QString& title, const QString& okText,
-                       const QList<QPair<QString, int>>& items); // универсальный выбор из списка
-    int askQuestionDialog();                   // диалог выбора вопроса (исключая заданные)
-    void openTableDialog(const QList<int>& characterIds); // таблица кандидатов (с ручным удалением)
-    int guessDialog(const QList<int>& characterIds);      // выбор персонажа для догадки
-    static QString characterName(int id);      // имя персонажа по id (или «#id»)
-    static QString questionText(int id);       // текст вопроса по id (или «#id»)
-    static QString answerText(const QString& answer); // "yes" → «Да», иначе «Нет»
 
     Ui::MainWindow* ui = nullptr;              // сгенерированный из mainwindow.ui интерфейс
 

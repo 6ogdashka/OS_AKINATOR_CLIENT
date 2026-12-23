@@ -1,3 +1,11 @@
+<p align="center">
+  <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/1/17/Mangekyou_Sharingan_Itachi.svg/330px-Mangekyou_Sharingan_Itachi.svg.png" alt="Mangekyou Sharingan of Itachi Uchiha" width="330">
+</p>
+
+<h1 align="center">Itachi's Mangekyō Sharingan</h1>
+
+<p align="center">Мангекё-шаринган Итачи Учихи.</p>
+
 # Бой Акинаторов — клиент
 
 GUI-клиент для игры «Бой Акинаторов» на Qt Widgets. Оформление окна и диалогов
@@ -16,10 +24,12 @@ GUI-клиент для игры «Бой Акинаторов» на Qt Widgets
 ## Структура проекта (qmake)
 
 - `OS_AKINATOR_CLIENT.pro` — корневой проект (`SUBDIRS`).
-- `gamedata/gamedata.pro` — динамическая библиотека `gamecore` (имена персонажей и вопросы).
+- `helper/helper.pro` — динамическая библиотека `dynhelper` с вспомогательной функцией.
+- `gamedata/gamedata.pro` — статическая библиотека данных `gamecore` (имена персонажей и вопросы).
 - `client/client.pro` — GUI-клиент `akinator-client`.
 - `client/mainwindow.ui` — главное окно: три экрана (подключение, выбор персонажа, игра).
-- `client/dialogs/pickitemdialog.ui`, `client/dialogs/tabledialog.ui` — диалоги выбора и таблицы кандидатов.
+- `client/mainwindow.cpp` — логика окна и диалоги (выбор вопроса/персонажа, таблица кандидатов).
+- `client/pickitemdialog.ui`, `client/tabledialog.ui` — разметка диалогов.
 - `client/style.qss`, `client/assets/*.png` — оформление и картинки (упакованы в `resources.qrc`).
 
 ## Сборка в Qt Creator
@@ -33,7 +43,7 @@ GUI-клиент для игры «Бой Акинаторов» на Qt Widgets
 Готовый клиент появится в папке сборки `build/bin`:
 
 - `akinator-client` (`akinator-client.exe` в Windows);
-- `libgamecore.so` / `gamecore.dll` — runtime-библиотека рядом с клиентом.
+- `libdynhelper.so` / `dynhelper.dll` — динамическая библиотека helper, которую клиент загружает вручную только на время вызова и сразу выгружает.
 
 ## Сборка через терминал
 
@@ -43,7 +53,7 @@ qmake ../OS_AKINATOR_CLIENT.pro   # или qmake6, если qmake указыва
 make -j"$(nproc)"
 ```
 
-Результат — `build/bin/akinator-client` и `build/bin/libgamecore.so`.
+Результат — `build/bin/akinator-client` и `build/bin/libdynhelper.so`.
 Запускать нужно всю папку `bin` целиком (клиенту нужна библиотека рядом).
 
 ## Подключение
@@ -67,9 +77,9 @@ windeployqt akinator-client.exe
 | Симптом | Решение |
 |---|---|
 | `Connection refused` | сервер не запущен, неверный ZeroTier-IP/порт |
-| «Сервер занят» | лобби рассчитано на 2 игроков |
+| Соединение сразу закрывается | лобби рассчитано на 2 игроков, лишнее подключение отбрасывается |
 | Не найден `Qt6Widgets.dll` | выполнить `windeployqt akinator-client.exe` |
-| Не найден `gamecore.dll` / `libgamecore.so` | переносить всю папку `bin`, а не один `.exe` |
+| Не найден `dynhelper.dll` / `libdynhelper.so` | положить библиотеку рядом с клиентом; без неё используется локальный резервный вариант преобразования ответа |
 | Машины не видят друг друга | проверить ZeroTier (`OK`) и `Auth` на my.zerotier.com |
 
 ## Сервер
